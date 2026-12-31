@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-31
+
 A redesigned dashboard, and fixes from an audit of the whole project. The database is
 upgraded in place the first time the new version opens it; on a large file, building the
 new indexes takes a moment.
@@ -112,6 +114,7 @@ Initial public release.
 - Synthetic session seeder for deterministic demo/test data.
 - Documentation: README quickstart, self-hosting guide, and privacy statement.
 
-[Unreleased]: https://github.com/IACBI/rageclickradar/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/IACBI/rageclickradar/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/IACBI/rageclickradar/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/IACBI/rageclickradar/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/IACBI/rageclickradar/releases/tag/v0.1.0
