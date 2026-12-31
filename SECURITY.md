@@ -75,9 +75,9 @@ sürece advisory'de adınızı belirtiriz.
 
 ### Kapsam
 
-`/api/collect` uç noktası, enstrümante ettiğiniz her sayfadan gelen anonim beacon'ları
+`/api/collect` uç noktası, izlediğiniz her sayfadan gelen anonim sinyalleri
 kabul etmesi gerektiği için kimlik doğrulaması olmadan erişilebilir olacak şekilde
-tasarlanmıştır. Bu yüzden örneğinize erişebilen herkes kendi veritabanınıza sentetik sinyal
+tasarlanmıştır. Bu yüzden sunucunuza erişebilen herkes veritabanınıza uydurma sinyal
 gönderebilir. Bu bir güvenlik açığı değil, tasarımın bir parçasıdır. Uç nokta yalnızca
 doğrulayan ve yalnızca yazan bir yapıdadır, katı bir anonim beyaz listeyi kabul eder, IP
 adresi, user agent ya da başka bir kişisel veri saklamaz ve hız sınırlamasına tabidir.

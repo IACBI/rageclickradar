@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+A redesigned dashboard, and fixes from an audit of the whole project. The database is
+upgraded in place the first time the new version opens it; on a large file, building the
+new indexes takes a moment.
+
+### Added
+
+- Six dashboard themes (Daylight, Sage, Graphite, Midnight, Dusk, High contrast). The
+  default follows the system's light or dark setting.
+- A "Reduce motion" switch in the Theme menu, next to support for the system setting.
+- The pages view shows how all signals split by type.
+- `/api/pages?page=<path>` returns the entry for a single page.
+- `/api/heatmap` points carry `vw`, `/api/sessions` entries carry `pageCount`, and
+  `/api/session` returns `total` and `pages` (in visit order).
+- Security headers: `nosniff` and a referrer policy on every response, and a strict
+  Content Security Policy for the dashboard, which can no longer be framed by other pages.
+
+### Changed
+
+- The dashboard has a new layout, typography, responsive behavior and keyboard support.
+  Each signal type has its own shape as well as its own color.
+- The heatmap previews the page at the width the clicks were captured at and starts with
+  the screen width that has the most clicks. Changing a filter no longer reloads the page.
+- `/api/heatmap` keeps the newest 20,000 points instead of the oldest.
+- `/api/sessions` lists at most 10 paths per session.
+- The collector keeps coordinates only for clicks, and stores only the documented `m` keys
+  for each signal type. Events with a `ts` above 30 days are dropped.
+- Development dependencies: esbuild 0.28.2 and Playwright 1.66.
+
+### Fixed
+
+- **Privacy:** the selector of a `data-radar-ignore` field could be sent as the last field
+  used in an abandoned form.
+- **Crash:** a request from a link-local IPv6 client, or a storage error in a read endpoint,
+  ended the server process.
+- Signals after a client-side route change were recorded under the landing page.
+- A slow rage burst was also counted as a dead click.
+- The heatmap's width filter used the first viewport of a session for all of its clicks.
+- A batch was lost if another process held a lock on the database. The server now waits up
+  to two seconds.
+- An oversized request body got a dropped connection instead of the `413` response.
+- Opening the session list could stall the server when a single session held a very large
+  number of events. Page ranking and heatmap queries are faster on large databases too.
+- Session timelines list pages in the order they were visited, and say so when a session
+  has more signals than are shown.
+
 ## [0.2.0] - 2026-10-26
 
 Security hardening for self-hosted deployments. Two defaults change; read the

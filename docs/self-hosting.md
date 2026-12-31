@@ -1,9 +1,9 @@
 # Self-hosting RageClickRadar
 
-RageClickRadar is one Node process with **zero runtime dependencies** and a
-single SQLite file. Storage is `node:sqlite`, so there is nothing to install
-beyond a recent Node. This guide covers the Node version matrix, running it as a
-service, putting it behind HTTPS, backups, retention, and multi-site setups.
+RageClickRadar is one Node process and one SQLite file. Storage uses Node's own
+`node:sqlite`, so a recent Node is all you need to install. This guide covers Node
+versions, running it as a service, HTTPS, API limits, backups, retention, and
+multi-site setups.
 
 ## Node version matrix
 
@@ -74,7 +74,7 @@ Environment=TRUST_PROXY=127.0.0.1
 #   ExecStart=/usr/bin/node --experimental-sqlite server/index.js
 ExecStart=/usr/bin/node server/index.js
 Restart=on-failure
-# The process ignores SIGINT/SIGTERM cleanly (closes the DB, then exits).
+# On SIGTERM the server closes the database and exits.
 KillSignal=SIGTERM
 
 [Install]
@@ -90,9 +90,9 @@ sudo systemctl enable --now rageclickradar
 
 ## Reverse proxy (HTTPS)
 
-Run the Node process bound to localhost and let a proxy terminate TLS. You must
-serve **both** the dashboard/static assets *and* `/api/collect` through the same
-host so the snippet's default same-origin endpoint works.
+Bind the Node process to localhost and let a proxy terminate TLS. Serve the dashboard,
+`/radar.js` and `/api/collect` through the same host, because the snippet posts to its
+own page's origin unless you set `data-endpoint`.
 
 ### Caddy
 
@@ -131,15 +131,36 @@ The collector never stores the client IP, but the in-memory rate limiter needs a
 
 ## CORS note
 
-`/api/collect` responds with `Access-Control-Allow-Origin: *` **by design** — it
-must accept beacons from any page you instrument, including cross-origin sites
-that set `data-endpoint`. This is safe because the endpoint is *validate-only and
-write-only*: it accepts a strictly whitelisted anonymous payload, returns `204`
-with no readable body, and is rate limited per IP (60 requests/minute by
-default, in-memory). None of the read/aggregation endpoints (`/api/pages`,
-`/api/heatmap`, ...) send CORS headers, so browsers on other origins cannot read
-your data. Keep the dashboard itself private (proxy auth, VPN, or an allow-list)
-since the MVP has no built-in authentication.
+`/api/collect` answers with `Access-Control-Allow-Origin: *` on purpose. It has to accept
+beacons from every page you instrument, including pages on other origins that set
+`data-endpoint`. The endpoint can only be written to: it accepts a whitelisted anonymous
+payload, returns `204` with no body, and is rate limited per IP (60 requests a minute).
+
+The read endpoints (`/api/pages`, `/api/heatmap` and the rest) send no CORS headers, so
+scripts on other origins cannot read your data. Anyone who can reach the server directly
+still can, because there is no built-in authentication. Keep the dashboard private with
+proxy authentication, a VPN, or an allow-list.
+
+## Security headers
+
+Every response carries `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+The dashboard's own files also get a strict Content Security Policy and
+`X-Frame-Options: DENY`, so other pages cannot frame the dashboard. If your proxy adds a
+CSP of its own, keep `frame-src 'self'`: the heatmap loads the page it describes in a frame.
+
+## Heatmap previews
+
+The heatmap loads the real page behind the clicks, so it needs that page to be on the same
+origin as the dashboard and to allow same-origin framing. If the page lives elsewhere,
+refuses to be framed (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), or has a redacted
+path, the dashboard draws an outline with the click positions instead. The preview runs in
+a sandbox without scripts, so opening a heatmap never records signals. A page that needs
+JavaScript to render shows up empty or half-built.
+
+Opening a heatmap sends an ordinary `GET` for the recorded path, with your own cookies for
+that origin. Anyone can post a path to the collector, so a site where a plain `GET` changes
+something (a `/logout` link, for example) should run the dashboard on a separate origin.
+You lose the live preview there and get the outline instead.
 
 ## API limits
 
@@ -151,24 +172,28 @@ Two independent per-IP rate limits protect the process, both in-memory. The key 
 | `/api/pages`, `/api/heatmap`, `/api/hotspots`, `/api/sessions`, `/api/session` (read) | 300 req/min | `READ_RATE_LIMIT_PER_MIN` (`server/http.js`) |
 
 The read endpoints also cap result size to bound response size and query cost on
-busy pages (constants in `server/queries.js`). Rows are ordered *before* the cap,
-so each response keeps the top-N under its ordering:
+busy pages (constants in `server/queries.js`). Rows are ordered before the cap,
+so you always get the top of the list:
 
 | Endpoint | Cap | Ordering kept |
 | --- | --- | --- |
 | `/api/pages` | 200 pages | Highest confusion score first. |
 | `/api/hotspots` | 200 selectors per page | Highest confusion score first; equal scores by selector name. |
-| `/api/heatmap` | 20,000 points | Oldest events first (by insert id). |
-| `/api/sessions` | 50 sessions by default, 200 at most (`limit` parameter) | Most recently seen first. |
+| `/api/heatmap` | 20,000 points | The newest events (by insert id), returned oldest first. |
+| `/api/sessions` | 50 sessions by default, 200 at most (`limit` parameter); 10 paths per session | Most recently seen first. |
 | `/api/session` | 5,000 events | Earliest events first (by `ts`). |
+
+Two fields tell you when a cap applied: `pageCount` on each session in `/api/sessions`, and
+`total` in `/api/session`. `/api/pages?page=<path>` returns the entry for a single page,
+also when it is outside the top 200.
 
 `/api/hotspots` also returns `totals`: per-type signal counts for the whole page. It is not limited by the cap and includes NULL and empty selectors. Use it for page-wide figures, because summing `hotspots[].counts` undercounts once the cap applies.
 
 ## Backups
 
 The database is a single SQLite file. Because WAL mode keeps recent writes in the
-`-wal` sidecar, do **not** just copy `radar.db` alone while the server is running
-— you may miss committed data. Use one of:
+`-wal` file, do **not** copy `radar.db` on its own while the server is running: you may
+miss committed data. Use one of these instead:
 
 - **Stop, copy, start.** Stop the service, copy `radar.db` (and, to be safe, the
   `-wal` / `-shm` files), start it again. Simplest and always correct.
@@ -220,12 +245,11 @@ To wipe everything, stop the server and delete `radar.db` along with its `-wal` 
 ## Multiple sites
 
 The events table keys pages by **path only** (`location.pathname`; query and hash
-are stripped). It stores no host. That has one consequence for multi-site setups:
+are stripped). It stores no host name, which leaves you two options:
 
-- **One collector per site (recommended for the MVP).** Run a separate process
-  with its own `DB_PATH` per site. Clean separation, no path collisions.
-- **One shared collector for several sites.** Works, and cross-origin sites can
-  post via `data-endpoint`. The caveat: two sites that share a path (both have a
-  `/pricing`, say) will have their signals merged under that one path, because
-  the store cannot tell them apart. Only share a collector across sites whose
-  paths don't overlap, or accept the merge.
+- **One collector per site (recommended).** Run a separate process with its own `PORT`
+  and `DB_PATH` for each site. Nothing gets mixed up.
+- **One shared collector for several sites.** This works, and sites on other origins can
+  post through `data-endpoint`. But if two sites both have a `/pricing`, their signals are
+  merged under that one path, because the database cannot tell them apart. Share a
+  collector only when the paths don't overlap or the merge doesn't matter.

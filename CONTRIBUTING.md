@@ -35,7 +35,8 @@ npm run build:tracker   # rebuild the tracker bundle; fails if it exceeds the si
 ```
 
 The e2e suite starts its own server on a fixed port, with a fresh SQLite file for each
-run, so there is nothing to start beforehand.
+run, so there is nothing to start beforehand. If Chromium is missing, run
+`npx playwright install chromium` once.
 
 > **Note:** The `test` script uses the glob form (`node --test test/unit/*.test.js`).
 > `node --test <directory>` does not expand a directory argument reliably on Windows,
@@ -48,7 +49,7 @@ shared/config.js        Single source of truth for every threshold
 tracker/src/            Browser tracker source (radar, detectors, selector, transport)
 tracker/build.js        esbuild bundle -> tracker/dist/radar.min.js (enforces the budget)
 server/                 Zero-dependency Node server (http, collect, queries, db)
-dashboard/              Vanilla-JS dashboard (served at /)
+dashboard/              Vanilla-JS dashboard (served at /); themes are token blocks in css/app.css
 demo/                   "CloudNimbus" demo site with intentional traps (/demo/)
 tools/                  Demo launcher and synthetic session seeder
 test/unit/              Node built-in test-runner unit tests
@@ -74,6 +75,9 @@ not be merged.
   and nothing else. The wire schema is described in [docs/privacy.md](docs/privacy.md),
   and the test that enforces it is `test/unit/collect.test.js`. If your change touches
   collection, that test must stay green.
+- **Dashboard colors come from theme tokens.** Every theme has to pass the contrast checks
+  in `test/unit/themes.test.js`. The dashboard runs under a strict Content Security Policy,
+  so inline styles and scripts do not work.
 - **Behavior changes need tests.** Any change to detection, storage, or the read
   endpoints needs unit-test coverage, plus e2e coverage where it affects the dashboard.
   A bug fix should come with a test that fails without the fix.
@@ -125,7 +129,8 @@ npm run build:tracker   # tracker paketini yeniden derler; boyut bütçesini aş
 ```
 
 Uçtan uca test paketi, sabit bir portta ve her çalıştırmada yeni bir SQLite dosyasıyla kendi
-sunucusunu başlatır; önceden bir şey başlatmanız gerekmez.
+sunucusunu başlatır; önceden bir şey başlatmanız gerekmez. Chromium kurulu değilse bir kez
+`npx playwright install chromium` çalıştırın.
 
 > **Not:** `test` betiği glob biçimini kullanır (`node --test test/unit/*.test.js`).
 > `node --test <directory>` Windows'ta dizin argümanını güvenilir biçimde genişletmez, bu
@@ -134,11 +139,11 @@ sunucusunu başlatır; önceden bir şey başlatmanız gerekmez.
 ### Proje düzeni
 
 ```
-shared/config.js        Her eşiğin tek doğruluk kaynağı
+shared/config.js        Bütün eşiklerin tanımlandığı tek yer
 tracker/src/            Tarayıcı tracker kaynağı (radar, detectors, selector, transport)
 tracker/build.js        esbuild paketi -> tracker/dist/radar.min.js (bütçeyi uygular)
 server/                 Sıfır bağımlılıklı Node sunucusu (http, collect, queries, db)
-dashboard/              Vanilla JS pano (/ adresinde sunulur)
+dashboard/              Vanilla JS pano (/ adresinde sunulur); temalar css/app.css içindeki değişken bloklarıdır
 demo/                   Kasıtlı tuzaklar içeren "CloudNimbus" demo sitesi (/demo/)
 tools/                  Demo başlatıcı ve sentetik oturum tohumlayıcı
 test/unit/              Node yerleşik test çalıştırıcısıyla birim testleri
@@ -160,10 +165,13 @@ birleştirilmez.
 - **Gizlilik değişmezleri: asla zayıflatmayın.** Tracker, yazılan metni ya da alan değerlerini
   asla okumamalıdır. `event.data` ve `element.value` kullanılamaz; yalnızca input olayı
   *türleri* sayılır. Sunucu bir IP adresi, user agent, istek başlığı, tam URL ya da siteler
-  arası bir tanımlayıcı saklamamalıdır. Toplayıcı katı bir alan beyaz listesi yazar, başka
-  hiçbir şey yazmaz. Kablo şeması [docs/privacy.md](docs/privacy.md) dosyasında, bunu
+  arası bir tanımlayıcı saklamamalıdır. Toplayıcı yalnızca izin verilen alanları yazar.
+  Veri şeması [docs/privacy.md](docs/privacy.md) dosyasında, bunu
   uygulayan test ise `test/unit/collect.test.js` dosyasındadır. Değişikliğiniz toplamaya
   dokunuyorsa bu test yeşil kalmalıdır.
+- **Pano renkleri tema değişkenlerinden gelir.** Her tema `test/unit/themes.test.js`
+  içindeki kontrast denetimlerini geçmelidir. Pano katı bir Content Security Policy ile
+  çalışır; satır içi stil ve betikler çalışmaz.
 - **Davranış değişiklikleri testle gelir.** Algılama, depolama ya da okuma uç noktalarındaki
   her değişiklik birim testi kapsamı ister; dashboard'u etkiliyorsa e2e kapsamı da gerekir.
   Bir hata düzeltmesi, düzeltme olmadan başarısız olan bir testle birlikte gelmelidir.

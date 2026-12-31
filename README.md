@@ -25,10 +25,10 @@ stores them. A SQLite file, which you own, holds the data.
 Most session-analytics tools collect as much as they can: full URLs, mouse
 recordings, keystrokes, IP-based identities, cross-site cookies. That is a privacy
 liability and, in many jurisdictions, a consent-banner problem. RageClickRadar works
-the other way. The browser detects a behavioral signal (a rage-click burst, a dead
-click, an abandoned form) and sends only the anonymous conclusion: a signal type, a
-sanitized CSS selector, a coordinate, and a magnitude. The frustrating parts of your
-UI show up. The surveillance never gets built.
+the other way around. The browser recognizes a signal (a burst of rage clicks, a dead
+click, an abandoned form) and sends only the conclusion: the type of signal, a
+sanitized CSS selector, a coordinate, and a magnitude. You see which parts of the
+interface frustrate people, not who those people are.
 
 #### Privacy
 
@@ -88,15 +88,27 @@ form abandonment 3, correction 2, dead click 1 (`SCORE_WEIGHTS`, applied on the 
 
 #### Dashboard
 
-The dashboard at `/` ranks pages by confusion score. From there you can open a page
-to see a click heatmap (filterable by signal type, overlaid on a live preview of the
-page), selector-level hotspots, and anonymous per-session timelines. A redacted path
-such as `/users/:id` is not a real route, so its heatmap falls back to an abstract layout.
+The dashboard at `/` ranks pages by confusion score. Open a page to see which elements
+cause the trouble, a click heatmap, and the sessions behind the numbers.
+
+- **Heatmap.** Rage and dead clicks are drawn over a live preview of the page, and you
+  can filter them by type and screen width. If the page cannot be previewed (a redacted
+  path such as `/users/:id`, a page on another origin, or one that refuses to be framed),
+  you get an outline with the click positions instead.
+- **Session timeline.** One lane per visited page shows what went wrong and when. Hover a
+  marker, or reach it with Tab and the arrow keys, for the details.
+- **Themes.** Daylight, Sage, Graphite, Midnight, Dusk and High contrast. By default the
+  dashboard follows your system's light or dark setting. Text meets WCAG AA contrast in
+  every theme, and each signal has its own shape as well as its own color.
+- **Motion.** Animations are short and stop when your system asks for reduced motion. The
+  Theme menu has a switch for it too.
 
 #### Single-page apps
 
-The tracker listens to `popstate` and `hashchange`. History API and hash route changes
-count as page reactions, so a client-side navigation is not misread as a dead click.
+Client-side navigation works without extra setup. A route change counts as a reaction to
+the click that caused it, so it is not reported as a dead click, and later signals are
+recorded under the new path. Only `location.pathname` counts as the route: an app that
+routes by `#hash` shows up as one page.
 
 #### Screenshots
 
@@ -105,6 +117,8 @@ count as page reactions, so a client-side navigation is not misread as a dead cl
 ![Click heatmap overlaid on a live preview of the page, filterable by signal type](docs/img/heatmap.png)
 
 ![Session timeline: an anonymous per-tab session's signals in order](docs/img/session-timeline.png)
+
+![The six dashboard themes side by side](docs/img/themes.png)
 
 ### Requirements
 
@@ -274,10 +288,10 @@ süreci bunları alıp saklar. Verileri, size ait tek bir SQLite dosyası tutar.
 Oturum analitiği araçlarının çoğu mümkün olan her şeyi toplar: tam URL'ler, fare
 kayıtları, tuş vuruşları, IP'ye dayalı kimlikler, siteler arası çerezler. Bu bir
 gizlilik riskidir ve birçok yargı bölgesinde çerez onay penceresi sorunudur.
-RageClickRadar tersini yapar. Tarayıcı bir davranış sinyalini (öfke tıklaması serisi,
-ölü tıklama, terk edilmiş form) algılar ve yalnızca anonim sonucu gönderir: sinyal
-türünü, temizlenmiş bir CSS seçicisini, bir koordinatı ve bir büyüklüğü. Arayüzünüzün
-sorunlu yerleri görünür olur; gözetleme mekanizması ise hiç kurulmaz.
+RageClickRadar tam tersini yapar. Tarayıcı bir sinyali (öfke tıklaması serisi, ölü
+tıklama, yarıda bırakılmış form) kendisi tanır ve yalnızca sonucu gönderir: sinyalin
+türünü, temizlenmiş bir CSS seçicisini, bir koordinatı ve bir büyüklüğü. Arayüzün
+insanları nerede zorladığını görürsünüz, o insanların kim olduğunu değil.
 
 #### Gizlilik
 
@@ -315,8 +329,8 @@ dosyasındadır.
  +--------------------------------------------------------+
 ```
 
-Toplayıcı yalnızca beyaz listeye alınmış alanları yazar. Pano, toplanmış verileri
-`/api/*` uç noktaları üzerinden okur. Kod düzeni [CONTRIBUTING.md](CONTRIBUTING.md)
+Toplayıcı yalnızca izin verilen alanları yazar. Pano, özetlenmiş verileri `/api/*` uç
+noktalarından okur. Kod düzeni [CONTRIBUTING.md](CONTRIBUTING.md#project-layout)
 dosyasında anlatılır.
 
 ### Özellikler
@@ -324,8 +338,8 @@ dosyasında anlatılır.
 #### Sinyaller
 
 RageClickRadar dört tür hüsran algılar. Her eşik [`shared/config.js`](shared/config.js)
-içinde düz bir sayıdır ve site bazında çalışma zamanında geçersiz kılınabilir (bkz.
-Yapılandırma bölümü).
+içinde düz bir sayıdır ve her site için ayrıca ayarlanabilir (bkz. Yapılandırma
+bölümü).
 
 | Sinyal | Anlamı | Varsayılan tetikleyici | Ayar anahtarları (`window.RadarConfig`) |
 | --- | --- | --- | --- |
@@ -340,17 +354,28 @@ göre ağırlıklı toplamıdır: öfke tıklaması 3, form terk etme 3, düzelt
 
 #### Pano
 
-`/` adresindeki pano sayfaları kafa karışıklığı puanına göre sıralar. Bir sayfayı
-açtığınızda sinyal türüne göre filtrelenebilen bir tıklama ısı haritası (canlı önizlemenin
-üzerine bindirilmiş), seçici düzeyinde etkin noktalar ve anonim oturum zaman çizelgeleri
-görürsünüz. `/users/:id` gibi gizlenmiş bir yol gerçek bir rota değildir; bu yüzden
-ısı haritası o sayfada soyut bir yerleşim gösterir.
+`/` adresindeki pano, sayfaları kafa karışıklığı puanına göre sıralar. Bir sayfayı
+açtığınızda sorunu hangi öğelerin çıkardığını, tıklama ısı haritasını ve sayıların
+arkasındaki oturumları görürsünüz.
+
+- **Isı haritası.** Öfke tıklamaları ve ölü tıklamalar sayfanın canlı önizlemesi üzerine
+  çizilir; türe ve ekran genişliğine göre filtreleyebilirsiniz. Sayfa önizlenemiyorsa
+  (`/users/:id` gibi gizlenmiş bir yol, başka origin'deki bir sayfa ya da çerçeveye
+  alınmayı reddeden bir sayfa) onun yerine tıklama konumlarını gösteren bir taslak çizilir.
+- **Oturum zaman çizelgesi.** Gezilen her sayfa için ayrı bir şeritte neyin ne zaman ters
+  gittiğini gösterir. Ayrıntı için işaretin üzerine gelin ya da Tab ve ok tuşlarını kullanın.
+- **Temalar.** Daylight, Sage, Graphite, Midnight, Dusk ve High contrast. Pano, siz seçim
+  yapmadıkça sisteminizin açık/koyu ayarını izler. Metinler her temada WCAG AA kontrastını
+  karşılar; her sinyalin kendi renginin yanında kendi şekli de vardır.
+- **Hareket.** Animasyonlar kısadır ve sisteminiz azaltılmış hareket istiyorsa durur. Theme
+  menüsünde bunun için ayrı bir seçenek de bulunur.
 
 #### Tek sayfalık uygulamalar
 
-Tracker `popstate` ve `hashchange` olaylarını dinler. History API ve hash rota
-değişiklikleri sayfa tepkisi sayılır; istemci tarafındaki bir gezinme ölü tıklama olarak
-yanlış okunmaz.
+İstemci tarafındaki gezinme ek ayar istemez. Rota değişikliği, ona yol açan tıklamaya
+verilmiş bir tepki sayılır; bu yüzden ölü tıklama olarak bildirilmez. Sonraki sinyaller de
+yeni yolun altına yazılır. Rota olarak yalnızca `location.pathname` dikkate alınır: `#hash`
+ile yönlendirme yapan bir uygulama tek sayfa olarak görünür.
 
 #### Ekran görüntüleri
 
@@ -360,6 +385,8 @@ yanlış okunmaz.
 
 ![Oturum zaman çizelgesi: anonim bir sekme oturumunun sinyalleri sırayla](docs/img/session-timeline.png)
 
+![Altı pano teması yan yana](docs/img/themes.png)
+
 ### Gereksinimler
 
 - **Node.js 22.5 veya daha yeni.** Node 24 LTS önerilir.
@@ -367,10 +394,10 @@ yanlış okunmaz.
   bağımlılığıdır.
 
 Sunucu veriyi `node:sqlite` ile saklar. Node 22.5–22.12 ve 23.0–23.3 sürümlerinde bu
-modül bayrak gerektirir; sunucuyu `node --experimental-sqlite server/index.js` ile
-başlatın. npm betikleri bu bayrağı geçmez. Node 22.13 ve sonrasında, 23.4 ve sonrasında
-bayrak gerekmez. Sürüm tablosunun tamamı [docs/self-hosting.md](docs/self-hosting.md)
-dosyasındadır.
+modül bir bayrak ister; sunucuyu `node --experimental-sqlite server/index.js` ile
+başlatın. npm betikleri bu bayrağı eklemez. Node 22.13 ve sonrasında, 23 serisinde ise
+23.4'ten itibaren bayrak gerekmez. Sürüm tablosunun tamamı
+[docs/self-hosting.md](docs/self-hosting.md#node-version-matrix) dosyasındadır.
 
 ### Kurulum
 
@@ -382,9 +409,9 @@ cd rageclickradar
 npm install && npm run demo
 ```
 
-`npm run demo`, tracker yoksa onu derler, sunucuyu yerel demo veritabanına (`./data/demo.db`)
-karşı başlatır, veritabanı boşsa 40 sentetik oturum ekler ve pano ile demo sitesinin
-adreslerini yazdırır. "CloudNimbus" adlı demo sitesi, tuzaklarla dolu ve bilerek kafa
+`npm run demo`, tracker yoksa onu derler, sunucuyu yerel bir demo veritabanıyla
+(`./data/demo.db`) başlatır, veritabanı boşsa 40 sentetik oturum ekler ve pano ile demo
+sitesinin adreslerini yazdırır. "CloudNimbus" adlı demo sitesi, tuzaklarla dolu ve bilerek kafa
 karıştırıcı tasarlanmış üç sayfalık bir SaaS sitesidir. Kendi sinyallerinizi üretmek için
 içinde gezinin.
 
@@ -413,7 +440,7 @@ Farklı bir origin'den sunuluyorsa snippet'i toplayıcıya yönlendirin:
         data-endpoint="https://your-host/api/collect" defer></script>
 ```
 
-Kurulumun tamamı bu kadar.
+Kurulum bu kadar.
 
 ### Kullanım
 
@@ -426,7 +453,7 @@ Kurulumun tamamı bu kadar.
 - Pano gerçek trafik geldikçe dolar. Çalışan bir sunucuya sentetik veri eklemek için
   `npm run seed` komutunu kullanın (bkz. Katkı bölümü).
 - Kullanıcı hesabı yoktur. Panonun kendi kimlik doğrulaması da yoktur; açmadan önce bir ters
-  proxy, VPN ya da izin listesiyle kısıtlayın.
+  proxy, VPN ya da izin listesiyle erişimi kısıtlayın.
 
 ### Yapılandırma
 
@@ -447,7 +474,7 @@ tarafı sınırları (`DEFAULT_PORT`, `MAX_BODY_BYTES`, `RATE_LIMIT_PER_MIN`, `S
 
 #### Veri saklama ve silme
 
-Saklama varsayılan olarak kapalıdır; veriler siz silene kadar durur. Veritabanını sınırlamak
+Otomatik silme varsayılan olarak kapalıdır; veriler siz silene kadar durur. Veritabanını sınırlamak
 için `RETENTION_DAYS=90` ayarlayabilirsiniz (yaygın bir başlangıç değeridir). Her şeyi
 silmek için sunucuyu durdurun ve `radar.db` dosyasını, yanındaki `-wal` ve `-shm` dosyalarıyla
 birlikte silin. Yedekleme ve `VACUUM` için [docs/self-hosting.md](docs/self-hosting.md#data-retention)
@@ -478,7 +505,7 @@ değerini ayarlayın. Her anahtar isteğe bağlıdır ve belirtilmezse varsayıl
 | `FORM_MIN_INPUTS` | `3` | Formun etkileşimli sayılması için tek bir alanda gereken input olayı sayısı. |
 | `FORM_BLUR_ABANDON_MS` | `30000` | Odak başka yerdeyken, etkileşimli bir formun terk edilmiş sayılması için gereken süre (ms). |
 | `CORRECTION_MIN_DELETES` | `8` | Tek bir alan etkileşiminde gereken en az silme sayısı. |
-| `CORRECTION_RATIO` | `0.5` | Silme sayısının, ekleme sayısına bu oranla çarpılmış değerden küçük olmaması gerekir. |
+| `CORRECTION_RATIO` | `0.5` | Silme sayısı, ekleme sayısının en az bu katı olmalıdır. |
 | `MAX_EVENTS_PER_PAGEVIEW` | `200` | Sayfa görüntüleme başına kesin üst sınır. Sınıra ulaşılınca tracker susar. |
 | `BATCH_MAX_EVENTS` | `50` | Bu kadar olay biriktiğinde bir batch gönderilir. |
 | `BATCH_INTERVAL_MS` | `5000` | Periyodik gönderim aralığı (ms). |
@@ -495,9 +522,9 @@ npm run test:e2e               # Playwright uçtan uca testleri (Chromium)
 npm run seed -- --sessions 40 --seed 42 --url http://127.0.0.1:8639 --verify
 ```
 
-Tohumlayıcı sentetik oturumları gerçek `/api/collect` uç noktası üzerinden gönderir; bu
-yüzden sunucunun önce çalışıyor olması gerekir. Sabit bir `--seed` çıktıyı deterministik
-yapar, `--verify` ise verinin demo için hazır olduğunu okuma uç noktalarından denetler.
+`npm run seed`, sentetik oturumları gerçek `/api/collect` uç noktasına gönderir; bu yüzden
+önce sunucuyu başlatın. Aynı `--seed` değeri her seferinde aynı veriyi üretir. `--verify`
+ise verinin demo için hazır olduğunu okuma uç noktalarından denetler.
 
 Katkılar memnuniyetle karşılanır: hata düzeltmeleri, dokümantasyon, testler ve iyi
 gerekçelendirilmiş özellikler. Geliştirme ortamı, proje düzeni ve projeyi dürüst tutan
