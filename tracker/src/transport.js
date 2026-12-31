@@ -4,8 +4,8 @@
 // body => text/plain) and falls back to a keepalive fetch.
 
 // buildEnvelope(meta, events) -> wire envelope object.
-// meta = { sid, page, vw, vh, getDocSize } where getDocSize() returns
-// { dw, dh } measured at flush time (the document can grow after load).
+// meta = { sid, page, getDocSize } where getDocSize() returns { vw, vh, dw, dh }
+// measured at flush time (windows resize, and documents grow after load).
 // Built by spreading meta: the leftover getDocSize function property is
 // dropped by JSON.stringify, so the serialized wire form is exactly
 // { v, sid, page, vw, vh, dw, dh, events }.

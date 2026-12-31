@@ -8,10 +8,13 @@ import { CONFIG } from '../shared/config.js';
 
 const SID_RE = /^s_[a-z0-9]{8,16}$/;
 const VALID_TYPES = new Set(['rage', 'dead', 'formaband', 'correction']);
+// Only these carry a click position.
+const CLICK_TYPES = new Set(['rage', 'dead']);
 const PAGE_MAX_LEN = 512;
 const DIM_MAX = 100000;
-const META_MAX_LEN = 500;
 const N_MAX = 10000;
+// Longest accepted time since page load: 30 days, far beyond any real page view.
+const TS_MAX = 30 * 24 * 60 * 60 * 1000;
 
 // Prepared statements are expensive to build, so cache them per db instead of
 // re-preparing on every request. A WeakMap keys the cache on the db handle so
@@ -30,8 +33,8 @@ function statementsFor(db) {
       ),
       insertEvent: db.prepare(
         `INSERT INTO events
-           (session_id, page, type, ts, x, y, doc_w, doc_h, selector, count, meta, received_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (session_id, page, type, ts, x, y, doc_w, doc_h, selector, count, meta, received_at, vw)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ),
     };
     stmtCache.set(db, stmts);
@@ -106,6 +109,21 @@ function normalizePage(page, redact) {
   return clean.length > PAGE_MAX_LEN ? null : clean;
 }
 
+// Rebuild the meta object from the fields the tracker sends for this type:
+// `last` (selector of the last focused field) and `dwell` (ms) for an
+// abandonment, `i` (insertion count) for a correction. Anything else a client
+// puts there is dropped, never stored.
+function normalizeMeta(type, m) {
+  const out = {};
+  if (type === 'formaband') {
+    if (typeof m.last === 'string') out.last = m.last.slice(0, CONFIG.SELECTOR_MAX_LEN);
+    if (isFiniteNumber(m.dwell) && m.dwell >= 0 && m.dwell <= TS_MAX) out.dwell = Math.trunc(m.dwell);
+  } else if (type === 'correction') {
+    if (Number.isSafeInteger(m.i) && m.i >= 0) out.i = m.i;
+  }
+  return out;
+}
+
 // Validate + normalize a single event against the envelope dimensions.
 // Returns a normalized row object, or null if the event is invalid (dropped).
 function normalizeEvent(ev, dw, dh) {
@@ -113,11 +131,11 @@ function normalizeEvent(ev, dw, dh) {
 
   if (!VALID_TYPES.has(ev.t)) return null;
 
-  if (!isFiniteNumber(ev.ts) || ev.ts < 0) return null;
+  if (!isFiniteNumber(ev.ts) || ev.ts < 0 || ev.ts > TS_MAX) return null;
   const ts = Math.trunc(ev.ts);
 
   // x / y are optional; when present they must be finite and >= 0, and are
-  // clamped into the document bounds.
+  // clamped into the document bounds. Only click signals keep them.
   let x = null;
   if (ev.x !== undefined && ev.x !== null) {
     if (!isFiniteNumber(ev.x) || ev.x < 0) return null;
@@ -128,6 +146,7 @@ function normalizeEvent(ev, dw, dh) {
     if (!isFiniteNumber(ev.y) || ev.y < 0) return null;
     y = Math.min(ev.y, dh);
   }
+  if (!CLICK_TYPES.has(ev.t)) x = y = null;
 
   let selector = null;
   if (ev.sel !== undefined && ev.sel !== null) {
@@ -144,7 +163,7 @@ function normalizeEvent(ev, dw, dh) {
   let meta = null;
   if (ev.m !== undefined && ev.m !== null) {
     if (!isPlainObject(ev.m)) return null;
-    meta = JSON.stringify(ev.m).slice(0, META_MAX_LEN);
+    meta = JSON.stringify(normalizeMeta(ev.t, ev.m));
   }
 
   return { type: ev.t, ts, x, y, selector, count, meta };
@@ -184,7 +203,7 @@ export function handleCollectBody(db, rawBody, options = {}) {
 
   for (const key of ['vw', 'vh', 'dw', 'dh']) {
     const val = payload[key];
-    if (!isFiniteNumber(val) || val <= 0 || val >= DIM_MAX) {
+    if (!isFiniteNumber(val) || val < 1 || val >= DIM_MAX) {
       return { status: 400, body: { error: `invalid ${key}` } };
     }
   }
@@ -231,6 +250,7 @@ export function handleCollectBody(db, rawBody, options = {}) {
         r.count,
         r.meta,
         now,
+        vw,
       );
     }
     db.exec('COMMIT');

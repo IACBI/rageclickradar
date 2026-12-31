@@ -66,31 +66,36 @@ const round1 = (n) => Math.round(n * 10) / 10;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // --------------------------------------------------------------------------
-// Demo pages & trap boxes (1280x720 viewport, page-top-left origin).
-// dead/rage traps carry click boxes {x,y,w,h}; form/correction are selectors.
+// Demo pages & trap boxes, measured on the real pages so the heat lands on the
+// elements: {x,y,w,h} at 1280x720 and `mobile` at 375x812 (page-top-left
+// origin). Re-measure when demo/ changes layout. Form and correction signals
+// have a selector but no click point.
 // --------------------------------------------------------------------------
 const TRAPS = {
   '/demo/index.html': {
-    dh: 1600,
+    dh: 1800,
+    mobileDh: 2727,
     dead: [
-      { sel: '#hero-banner', x: 96, y: 622, w: 1072, h: 96 },
-      { sel: '#learn-more-text', x: 96, y: 397, w: 526, h: 55 },
+      { sel: '#hero-banner', x: 104, y: 622, w: 1072, h: 96, mobile: { x: 24, y: 925, w: 327, h: 153 } },
+      { sel: '#learn-more-text', x: 104, y: 397, w: 531, h: 55, mobile: { x: 24, y: 670, w: 284, h: 55 } },
     ],
-    rage: [{ sel: '#get-started', x: 96, y: 480, w: 172, h: 53 }],
+    rage: [{ sel: '#get-started', x: 104, y: 480, w: 172, h: 54, mobile: { x: 24, y: 783, w: 172, h: 54 } }],
   },
   '/demo/pricing.html': {
-    dh: 1400,
+    dh: 1041,
+    mobileDh: 1870,
     dead: [
-      { sel: '#plan-basic', x: 96, y: 384, w: 341, h: 323 },
-      { sel: '#plan-pro', x: 462, y: 384, w: 341, h: 398 },
-      { sel: '#plan-enterprise', x: 827, y: 384, w: 341, h: 358 },
+      { sel: '#plan-basic', x: 104, y: 384, w: 341, h: 323, mobile: { x: 24, y: 418, w: 327, h: 323 } },
+      { sel: '#plan-pro', x: 469, y: 384, w: 341, h: 398, mobile: { x: 24, y: 766, w: 327, h: 398 } },
+      { sel: '#plan-enterprise', x: 835, y: 384, w: 341, h: 358, mobile: { x: 24, y: 1187, w: 327, h: 358 } },
     ],
     rage: [],
   },
   '/demo/signup.html': {
-    dh: 1200,
+    dh: 793,
+    mobileDh: 1213,
     dead: null,
-    rage: [{ sel: '#signup-submit', x: 739, y: 623, w: 420, h: 49 }],
+    rage: [{ sel: '#signup-submit', x: 750, y: 622, w: 420, h: 49, mobile: { x: 24, y: 1058, w: 327, h: 49 } }],
     form: '#signup-form',
     correction: '#username',
   },
@@ -317,10 +322,10 @@ function makeSid(rng) {
 // Apply the shared envelope (vw/vh/dw/dh) and, for mobile, transform click
 // coordinates. Events are sorted by ts ascending as required by the wire rules.
 function finalizePageView(pv, mobile) {
-  const dhDesktop = TRAPS[pv.page].dh;
+  const traps = TRAPS[pv.page];
   const env = mobile
-    ? { vw: 375, vh: 812, dw: 375, dh: Math.round(dhDesktop * 1.4) }
-    : { vw: 1280, vh: 720, dw: 1280, dh: dhDesktop };
+    ? { vw: 375, vh: 812, dw: 375, dh: traps.mobileDh }
+    : { vw: 1280, vh: 720, dw: 1280, dh: traps.dh };
 
   const events = pv.events
     .map((e) => {
@@ -330,8 +335,10 @@ function finalizePageView(pv, mobile) {
         let x = e.x;
         let y = e.y;
         if (mobile) {
-          x = (x * 375) / 1280; // scale x proportionally
-          y = y * 1.4; // layout stacks vertically on mobile
+          // Same spot within the element, at the element's mobile position.
+          const box = [...(traps.dead || []), ...traps.rage].find((b) => b.sel === e.sel);
+          x = box.mobile.x + ((x - box.x) / box.w) * box.mobile.w;
+          y = box.mobile.y + ((y - box.y) / box.h) * box.mobile.h;
         }
         out.x = round1(clamp(x, 0, env.dw));
         out.y = round1(clamp(y, 0, env.dh));

@@ -27,9 +27,11 @@ CREATE TABLE IF NOT EXISTS events (
   ts INTEGER NOT NULL,
   x REAL, y REAL, doc_w INTEGER, doc_h INTEGER,
   selector TEXT, count INTEGER DEFAULT 1, meta TEXT,
-  received_at INTEGER NOT NULL
+  received_at INTEGER NOT NULL, vw INTEGER
 );
+CREATE INDEX IF NOT EXISTS idx_events_page ON events(page);
 CREATE INDEX IF NOT EXISTS idx_events_page_type ON events(page, type);
+CREATE INDEX IF NOT EXISTS idx_events_page_session ON events(page, session_id, type, received_at);
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id, ts);
 CREATE INDEX IF NOT EXISTS idx_sessions_last_seen ON sessions(last_seen);
 CREATE INDEX IF NOT EXISTS idx_events_received ON events(received_at);
@@ -45,7 +47,15 @@ export function openDb(path) {
   // WAL gives better read/write concurrency; harmless (and a no-op journal
   // mode) for :memory: databases used by the tests.
   db.exec('PRAGMA journal_mode=WAL');
+  // Wait for a lock held by another process (a backup, a checkpoint) instead of
+  // failing at once: beacons are never retried, so a failed write loses the batch.
+  db.exec('PRAGMA busy_timeout=2000');
   db.exec(MIGRATION);
+  // Databases created before 0.3.0 have no per-event viewport width. Their rows
+  // keep NULL there, and reads fall back to the session's width.
+  if (!db.prepare('PRAGMA table_info(events)').all().some((c) => c.name === 'vw')) {
+    db.exec('ALTER TABLE events ADD COLUMN vw INTEGER');
+  }
   return db;
 }
 

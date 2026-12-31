@@ -107,7 +107,7 @@ test('heatmap: page filter returns only coordinate-bearing rows for that page', 
   assert.equal(page, '/p1');
   // 5 rows on /p1, but the correction row has no x/y -> 4 points.
   assert.equal(points.length, 4);
-  assert.deepEqual(points[0], { x: 10, y: 20, docW: 1280, docH: 2000, type: 'rage', n: 5 });
+  assert.deepEqual(points[0], { x: 10, y: 20, docW: 1280, docH: 2000, type: 'rage', n: 5, vw: 1280 });
   for (const p of points) {
     assert.notEqual(p.x, null);
     assert.notEqual(p.y, null);
@@ -132,7 +132,7 @@ test('heatmap: vwMax keeps only the mobile session', () => {
   const db = seededDb();
   const { points } = getHeatmap(db, { page: '/p1', vwMax: '400' });
   assert.equal(points.length, 1);
-  assert.deepEqual(points[0], { x: 50, y: 60, docW: 375, docH: 1500, type: 'rage', n: 3 });
+  assert.deepEqual(points[0], { x: 50, y: 60, docW: 375, docH: 1500, type: 'rage', n: 3, vw: 375 });
 });
 
 test('heatmap: invalid type throws QueryError 400', () => {
@@ -236,6 +236,7 @@ test('sessions: newest first by last_seen with exact per-session aggregates', ()
     vh: 800,
     events: 4,
     pages: ['/p1', '/p2'],
+    pageCount: 2,
     counts: { rage: 2, dead: 2, formaband: 0, correction: 0 },
   });
   assert.deepEqual(sessions[2].counts, { rage: 1, dead: 1, formaband: 1, correction: 0 });
@@ -354,6 +355,18 @@ test('heatmap: point list is capped at 20000', () => {
   db.exec('COMMIT');
   const { points } = getHeatmap(db, { page: '/hot' });
   assert.equal(points.length, 20000);
+});
+
+test('heatmap: past the cap, the newest points win', () => {
+  const db = freshDb();
+  db.exec("INSERT INTO sessions (id, started_at, last_seen, vw, vh) VALUES ('s_newest0heat', 1, 1, 800, 600)");
+  // x is the insertion order, 1..20050.
+  db.exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM seq WHERE i < 20050)
+    INSERT INTO events (session_id, page, type, ts, x, y, doc_w, doc_h, received_at)
+    SELECT 's_newest0heat', '/busy', 'dead', i, i, 1, 30000, 600, 1 FROM seq`);
+  const { points } = getHeatmap(db, { page: '/busy' });
+  assert.equal(points[0].x, 51);
+  assert.equal(points.at(-1).x, 20050);
 });
 
 test('session detail: event list is capped at 5000', () => {
@@ -493,4 +506,44 @@ test('hotspots: equal scores are ordered by selector ascending', () => {
     getHotspots(db, { page: '/tie' }).hotspots.map((h) => h.selector),
     ['#aa', '#mm', '#zz'],
   );
+});
+
+// --- Bounds on what an open collector can make the dashboard load ----------
+
+test('pages: the page filter returns just that page, even below the cap', () => {
+  const db = seededDb();
+  assert.deepEqual(getPages(db, { page: '/p1' }), [getPages(db)[1]]);
+  assert.deepEqual(getPages(db, { page: '/nope' }), []);
+});
+
+test('sessions: a session with many paths lists ten of them and counts the rest', () => {
+  const db = freshDb();
+  seedRankSession(db);
+  for (let i = 0; i < 25; i++) insertRageRows(db, `/many${i}`, '#x', 2);
+  const [s] = getSessions(db, {});
+  assert.equal(s.pages.length, 10);
+  assert.equal(s.pageCount, 25);
+  assert.equal(s.events, 50);
+  assert.equal(s.counts.rage, 50);
+});
+
+test('session detail: pages follow the visit order, and total ignores the cap', () => {
+  const db = freshDb();
+  seedRankSession(db);
+  const insE = db.prepare(
+    `INSERT INTO events (session_id, page, type, ts, received_at) VALUES ('s_rank0000cap', ?, 'dead', ?, 1)`,
+  );
+  // ts restarts on every page load, so the later page has the smaller ts.
+  insE.run('/first', 60000);
+  insE.run('/second', 1000);
+  const detail = getSessionDetail(db, 's_rank0000cap');
+  assert.deepEqual(detail.pages, ['/first', '/second']);
+  assert.equal(detail.total, 2);
+
+  db.exec('BEGIN');
+  for (let i = 0; i < 5000; i++) insE.run('/second', 2000 + i);
+  db.exec('COMMIT');
+  const capped = getSessionDetail(db, 's_rank0000cap');
+  assert.equal(capped.events.length, 5000);
+  assert.equal(capped.total, 5002);
 });

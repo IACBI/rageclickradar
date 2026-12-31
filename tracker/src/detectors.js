@@ -77,7 +77,9 @@ export function createDetectors(config, emit) {
   const advance = (ts) => {
     if (burst && ts - burst.lt >= SETTLE) closeBurst(ts);
     dead = dead.filter((c) => {
-      if (ts - c.ts < WAIT) return 1;
+      // Also hold a candidate while its burst can still take another click:
+      // WAIT may end before a slow burst reaches RAGE_MIN_CLICKS.
+      if (ts - c.ts < WAIT || (burst && c.b == burst && ts - burst.lt <= GAP)) return 1;
       // Window elapsed: confirm unless something reacted or the click was
       // absorbed into a qualifying rage burst.
       if (!c.gone && !(c.b && c.b.q))
@@ -134,7 +136,8 @@ export function createDetectors(config, emit) {
       const k = key(field.formSel);
       setFocus(k, ts);
       const f = forms.get(k);
-      if (f) f.lastSel = field.sel;
+      // An ignored field's selector must never be sent, not even as `last`.
+      if (f && !field.ignored) f.lastSel = field.sel;
       // Fresh correction engagement for this field.
       ff = { sel: field.sel, del: 0, ins: 0, ignored: field.ignored };
     },
@@ -161,13 +164,12 @@ export function createDetectors(config, emit) {
           (f = {
             counts: new Map(),
             t0: ts,
-            lastSel: inside && ff ? ff.sel : null,
+            lastSel: field.sel,
             out: inside ? null : ts,
           }),
         );
       f.isSearch = field.isSearch;
       f.formFieldCount = field.formFieldCount;
-      if (f.lastSel == null) f.lastSel = field.sel;
       const c = (f.counts.get(field.sel) || 0) + 1;
       f.counts.set(field.sel, c);
       if (c >= MININ) f.engaged = 1;
@@ -185,9 +187,10 @@ export function createDetectors(config, emit) {
     tick: advance,
 
     onHide(ts) {
-      advance(ts);
-      // Flush a still-open rage burst regardless of the settle window.
+      // Flush a still-open rage burst regardless of the settle window, then
+      // resolve the dead candidates it was holding back.
       closeBurst(ts);
+      advance(ts);
       // Unexpired dead candidates can't be confirmed here; discard the rest
       // (advance already emitted the matured ones).
       dead = [];

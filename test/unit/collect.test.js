@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 
 import { openDb } from '../../server/db.js';
 import { handleCollectBody } from '../../server/collect.js';
+import { getHeatmap } from '../../server/queries.js';
+import { CONFIG } from '../../shared/config.js';
 
 // Build a fresh in-memory DB per test to keep them isolated.
 function freshDb() {
@@ -189,7 +191,7 @@ test('privacy: schema has no IP/UA-like columns and meta holds only m', () => {
     ua: marker,
     userAgent: marker,
     'x-forwarded-for': marker,
-    events: [{ t: 'rage', ts: 1, sel: 'button', m: { note: 'ok' }, ip: marker }],
+    events: [{ t: 'correction', ts: 1, sel: 'button', m: { i: 3, note: marker }, ip: marker }],
   });
   const res = handleCollectBody(db, JSON.stringify(payload));
   assert.equal(res.status, 204);
@@ -199,6 +201,64 @@ test('privacy: schema has no IP/UA-like columns and meta holds only m', () => {
   for (const v of [...Object.values(ev), ...Object.values(sess)]) {
     if (typeof v === 'string') assert.ok(!v.includes(marker), `marker leaked: ${v}`);
   }
-  // meta reflects only the whitelisted m object, nothing smuggled in.
-  assert.equal(ev.meta, JSON.stringify({ note: 'ok' }));
+  // meta keeps the known m fields and drops the smuggled one.
+  assert.equal(ev.meta, JSON.stringify({ i: 3 }));
+});
+
+test('meta: known fields are type-checked and bounded, the rest is dropped', () => {
+  const db = freshDb();
+  const events = [
+    { t: 'formaband', ts: 1, m: { last: '#email', dwell: 1200.7 } },
+    { t: 'formaband', ts: 2, m: { last: 'x'.repeat(400), dwell: -5 } },
+    { t: 'correction', ts: 3, m: { i: '14', nested: { typed: 'secret' } } },
+  ];
+  assert.equal(handleCollectBody(db, JSON.stringify(validEnvelope({ events }))).status, 204);
+  const metas = db.prepare('SELECT meta FROM events ORDER BY ts').all().map((r) => JSON.parse(r.meta));
+  assert.deepEqual(metas[0], { last: '#email', dwell: 1200 });
+  assert.deepEqual(metas[1], { last: 'x'.repeat(CONFIG.SELECTOR_MAX_LEN) });
+  assert.deepEqual(metas[2], {});
+});
+
+test('events with an absurd ts are dropped', () => {
+  const db = freshDb();
+  const day = 24 * 60 * 60 * 1000;
+  const events = [
+    { t: 'dead', ts: 29 * day },
+    { t: 'dead', ts: 31 * day },
+    { t: 'dead', ts: 1e300 },
+  ];
+  assert.equal(handleCollectBody(db, JSON.stringify(validEnvelope({ events }))).status, 204);
+  assert.equal(db.prepare('SELECT COUNT(*) c FROM events').get().c, 1);
+});
+
+test('position and meta are kept only for the signal types that define them', () => {
+  const db = freshDb();
+  const m = { last: '#email', dwell: 100, i: 3 };
+  const events = ['rage', 'dead', 'formaband', 'correction'].map((t, i) => ({ t, ts: i, x: 10, y: 20, m }));
+  assert.equal(handleCollectBody(db, JSON.stringify(validEnvelope({ events }))).status, 204);
+  const rows = db.prepare('SELECT x, y, meta FROM events ORDER BY ts').all();
+  assert.deepEqual(rows.map((r) => [r.x, r.y, JSON.parse(r.meta)]), [
+    [10, 20, {}],
+    [10, 20, {}],
+    [null, null, { last: '#email', dwell: 100 }],
+    [null, null, { i: 3 }],
+  ]);
+});
+
+test('the heatmap width filter uses the viewport of each click, not of the session', () => {
+  const db = freshDb();
+  const events = [{ t: 'dead', ts: 1, x: 5, y: 5 }];
+  handleCollectBody(db, JSON.stringify(validEnvelope({ vw: 1280, events })));
+  // Same tab, after the window was narrowed.
+  handleCollectBody(db, JSON.stringify(validEnvelope({ vw: 390, dw: 390, events })));
+  const widths = (params) => getHeatmap(db, { page: '/pricing', ...params }).points.map((p) => p.vw);
+  assert.deepEqual(widths({ vwMax: 600 }), [390]);
+  assert.deepEqual(widths({ vwMin: 601 }), [1280]);
+});
+
+test('dimensions below one pixel are rejected, not stored as 0', () => {
+  const db = freshDb();
+  for (const key of ['vw', 'vh', 'dw', 'dh']) {
+    assert.equal(handleCollectBody(db, JSON.stringify(validEnvelope({ [key]: 0.5 }))).status, 400, key);
+  }
 });

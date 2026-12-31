@@ -3,18 +3,24 @@
 // synchronous 429 decision (taken before the handler runs) is asserted, so the
 // async read/collect handlers do not need real streaming behavior.
 
-import { test } from 'node:test';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { openDb } from '../../server/db.js';
 import { createRequestHandler, createServer, parseTrustedProxies } from '../../server/http.js';
 import { CONFIG } from '../../shared/config.js';
 
+// The rate limiter refills with the clock (one read token every 200 ms), so on a
+// slow machine 300 calls earn an extra token and the 301st passes. Hold time still.
+beforeEach(() => mock.timers.enable({ apis: ['Date'], now: Date.now() }));
+afterEach(() => mock.timers.reset());
+
 // Minimal ServerResponse stand-in capturing the status of the first writeHead.
 function mockRes() {
   return {
     statusCode: null,
     headersSent: false,
+    setHeader() {},
     writeHead(status) {
       this.statusCode = status;
       this.headersSent = true;
@@ -101,6 +107,36 @@ test('a server listening on the default host is reachable only on loopback', asy
   try {
     assert.equal(server.address().address, '127.0.0.1');
   } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+// --- Security headers -----------------------------------------------------
+
+test('dashboard files carry a CSP and cannot be framed; demo and tracker stay embeddable', async () => {
+  const server = createServer(openDb(':memory:'), CONFIG);
+  await new Promise((resolve) => server.listen(0, CONFIG.DEFAULT_HOST, resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    for (const path of ['/', '/index.html', '/js/app.js']) {
+      const { headers } = await fetch(base + path);
+      const csp = headers.get('content-security-policy');
+      assert.match(csp, /script-src 'self'/, path);
+      assert.match(csp, /frame-ancestors 'none'/, path);
+      assert.doesNotMatch(csp, /unsafe/, path);
+      assert.equal(headers.get('x-frame-options'), 'DENY', path);
+    }
+    for (const path of ['/demo/index.html', '/radar.js']) {
+      const { headers } = await fetch(base + path);
+      assert.equal(headers.get('x-frame-options'), null, path);
+      assert.equal(headers.get('content-security-policy'), null, path);
+    }
+    for (const path of ['/', '/demo/', '/radar.js', '/api/pages', '/missing']) {
+      const { headers } = await fetch(base + path);
+      assert.equal(headers.get('x-content-type-options'), 'nosniff', path);
+    }
+  } finally {
+    server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }
 });
@@ -244,4 +280,37 @@ test('parseTrustedProxies: unset is empty, entries are canonicalized, bad input 
   assert.deepEqual([...parseTrustedProxies('0:0:0:0:0:0:0:1')], ['::1']);
   assert.throws(() => parseTrustedProxies('10.0.0.1, proxy.internal'), /invalid IP address/);
   assert.throws(() => parseTrustedProxies('fe80::1%eth0'), /invalid IP address/);
+});
+
+test('an oversized body gets a readable 413 and the connection closes', async () => {
+  mock.timers.reset();
+  const server = createServer(openDb(':memory:'), CONFIG);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/collect`, {
+      method: 'POST',
+      body: 'x'.repeat(CONFIG.MAX_BODY_BYTES + 5000),
+    });
+    assert.equal(res.status, 413);
+    assert.equal(res.headers.get('connection'), 'close');
+    assert.deepEqual(await res.json(), { error: 'payload too large' });
+  } finally {
+    server.close();
+  }
+});
+
+test('a link-local IPv6 peer with a zone id is served, not a crash', () => {
+  const handler = createRequestHandler(openDb(':memory:'), CONFIG);
+  assert.equal(hitRead(handler, '/api/pages', 'fe80::1%12'), 200);
+  assert.equal(hitRead(handler, '/api/pages', 'fe80::1%eth0'), 200);
+});
+
+test('a storage error in a read endpoint answers 500 instead of throwing', async () => {
+  const db = openDb(':memory:');
+  const handler = createRequestHandler(db, CONFIG);
+  db.close();
+  const res = mockRes();
+  handler({ method: 'GET', url: '/api/pages', socket: { remoteAddress: '198.51.100.7' } }, res);
+  await new Promise(setImmediate);
+  assert.equal(res.statusCode, 500);
 });

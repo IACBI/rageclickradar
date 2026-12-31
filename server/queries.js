@@ -22,6 +22,8 @@ const PAGES_LIMIT = 200;
 const HOTSPOTS_LIMIT = 200;
 const HEATMAP_POINTS_LIMIT = 20000;
 const SESSION_EVENTS_LIMIT = 5000;
+// Paths listed per row of the session list; `pageCount` has the real number.
+const SESSION_PAGES_LIMIT = 10;
 
 /**
  * Error carrying an HTTP status for invalid input (400) or missing resources
@@ -106,11 +108,14 @@ function countsFromRow(row) {
 // --- Queries --------------------------------------------------------------
 
 /**
- * Per-page confusion summary, ranked by weighted score descending.
+ * Per-page confusion summary, ranked by weighted score descending. With
+ * `page`, only that page's entry (or an empty list when it has no signals).
  * @param {import('node:sqlite').DatabaseSync} db
+ * @param {{page?:string}} [params]
  * @returns {Array<{page:string, score:number, counts:object, sessions:number, lastSeen:number}>}
  */
-export function getPages(db) {
+export function getPages(db, params) {
+  const page = (params && params.page) || null;
   // Ties on score fall back to page ascending, which is the order the
   // pre-SQL implementation produced, so the cap keeps the same pages.
   const agg = scoreAndCountsSql();
@@ -118,9 +123,10 @@ export function getPages(db) {
     .prepare(
       'SELECT page, COUNT(DISTINCT session_id) AS sessions, MAX(received_at) AS lastSeen, ' +
         `${agg.sql} ` +
-        'FROM events GROUP BY page ORDER BY score DESC, page ASC LIMIT ?',
+        `FROM events ${page ? 'WHERE page = ? ' : ''}` +
+        'GROUP BY page ORDER BY score DESC, page ASC LIMIT ?',
     )
-    .all(...agg.args, PAGES_LIMIT);
+    .all(...agg.args, ...(page ? [page] : []), PAGES_LIMIT);
 
   return rows.map((r) => ({
     page: r.page,
@@ -134,6 +140,8 @@ export function getPages(db) {
 /**
  * Coordinate points for a page's heatmap. Only rows with both x and y present
  * are returned (form/correction rows without coordinates fall out naturally).
+ * The cap keeps the newest points, so a busy page shows current behavior.
+ * `vw` is the viewport width the click was made at; the vwMin/vwMax filters use it.
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {{page:string, type?:string, vwMin?:number, vwMax?:number}} params
  */
@@ -143,6 +151,8 @@ export function getHeatmap(db, params) {
   const vwMin = optionalInt(params, 'vwMin');
   const vwMax = optionalInt(params, 'vwMax');
 
+  // Rows from before 0.3.0 have no width of their own (see db.js).
+  const vw = 'COALESCE(e.vw, s.vw)';
   const clauses = ['e.page = ?', 'e.x IS NOT NULL', 'e.y IS NOT NULL'];
   const args = [page];
   if (type !== null) {
@@ -150,34 +160,36 @@ export function getHeatmap(db, params) {
     args.push(type);
   }
   if (vwMin !== null) {
-    clauses.push('s.vw >= ?');
+    clauses.push(`${vw} >= ?`);
     args.push(vwMin);
   }
   if (vwMax !== null) {
-    clauses.push('s.vw <= ?');
+    clauses.push(`${vw} <= ?`);
     args.push(vwMax);
   }
 
   const rows = db
     .prepare(
       'SELECT e.x AS x, e.y AS y, e.doc_w AS docW, e.doc_h AS docH, ' +
-        'e.type AS type, e.count AS n ' +
+        `e.type AS type, e.count AS n, ${vw} AS vw ` +
         'FROM events e JOIN sessions s ON s.id = e.session_id ' +
         'WHERE ' +
         clauses.join(' AND ') +
-        ' ORDER BY e.id ASC' +
+        ' ORDER BY e.id DESC' +
         ` LIMIT ${HEATMAP_POINTS_LIMIT}`,
     )
     .all(...args);
 
-  // Re-wrap as plain objects (sqlite rows have a null prototype).
-  const points = rows.map((r) => ({
+  // Back to oldest-first, re-wrapped as plain objects (sqlite rows have a null
+  // prototype).
+  const points = rows.reverse().map((r) => ({
     x: r.x,
     y: r.y,
     docW: r.docW,
     docH: r.docH,
     type: r.type,
     n: r.n,
+    vw: r.vw,
   }));
 
   return { page, points };
@@ -227,6 +239,7 @@ export function getHotspots(db, params) {
  * Session list, newest-first by last_seen. An optional page filter restricts
  * both which sessions appear (those with at least one event on the page) and
  * the per-session aggregates, which are computed over the matching events.
+ * `pages` holds at most SESSION_PAGES_LIMIT paths; `pageCount` counts them all.
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {{page?:string, limit?:number}} params
  */
@@ -261,49 +274,43 @@ export function getSessions(db, params) {
 
   if (sessionRows.length === 0) return [];
 
-  // Pull the events for exactly these sessions in one parameterized query.
-  const ids = sessionRows.map((s) => s.id);
-  const placeholders = ids.map(() => '?').join(',');
-  const evArgs = [...ids];
-  let evSql =
-    `SELECT session_id, page, type FROM events WHERE session_id IN (${placeholders})`;
-  if (page) {
-    evSql += ' AND page = ?';
-    evArgs.push(page);
-  }
-  const eventRows = db.prepare(evSql).all(...evArgs);
-
-  const agg = new Map();
-  for (const id of ids) {
-    agg.set(id, { events: 0, pages: new Set(), counts: zeroCounts() });
-  }
-  for (const row of eventRows) {
-    const a = agg.get(row.session_id);
-    if (!a) continue;
-    a.events += 1;
-    a.pages.add(row.page);
-    if (Object.prototype.hasOwnProperty.call(a.counts, row.type)) {
-      a.counts[row.type] += 1;
-    }
-  }
+  // Aggregated in SQL: the collector is open, so one session can hold any number
+  // of events and paths, and neither may be loaded here in full.
+  const pageFilter = page ? ' AND page = ?' : '';
+  const pageArgs = page ? [page] : [];
+  const counts = countsSql();
+  const totals = db.prepare(
+    `SELECT COUNT(*) AS events, COUNT(DISTINCT page) AS pageCount, ${counts.sql} ` +
+      `FROM events WHERE session_id = ?${pageFilter}`,
+  );
+  const paths = db.prepare(
+    `SELECT DISTINCT page FROM events WHERE session_id = ?${pageFilter} LIMIT ?`,
+  );
 
   return sessionRows.map((s) => {
-    const a = agg.get(s.id);
+    const row = totals.get(...counts.args, s.id, ...pageArgs);
     return {
       id: s.id,
       startedAt: s.startedAt,
       lastSeen: s.lastSeen,
       vw: s.vw,
       vh: s.vh,
-      events: a.events,
-      pages: [...a.pages].sort(),
-      counts: a.counts,
+      events: row.events,
+      pages: paths
+        .all(s.id, ...pageArgs, SESSION_PAGES_LIMIT)
+        .map((r) => r.page)
+        .sort(),
+      pageCount: row.pageCount,
+      counts: countsFromRow(row),
     };
   });
 }
 
 /**
- * Full detail for one session, with its events ordered by ts ascending.
+ * Full detail for one session, with its events ordered by ts ascending and
+ * capped at SESSION_EVENTS_LIMIT; `total` counts them all. `pages` lists the
+ * paths in the order they were visited, which ts cannot tell: it restarts at
+ * zero on every page load.
  * @param {import('node:sqlite').DatabaseSync} db
  * @param {string} id
  */
@@ -320,16 +327,23 @@ export function getSessionDetail(db, id) {
 
   const rows = db
     .prepare(
-      'SELECT page, type, ts, x, y, selector, count AS n, meta ' +
+      'SELECT id, page, type, ts, x, y, selector, count AS n, meta ' +
         'FROM events WHERE session_id = ? ORDER BY ts ASC' +
         ` LIMIT ${SESSION_EVENTS_LIMIT}`,
     )
     .all(id);
 
+  const { total } = db
+    .prepare('SELECT COUNT(*) AS total FROM events WHERE session_id = ?')
+    .get(id);
+  const firstId = new Map();
+  for (const r of rows) firstId.set(r.page, Math.min(r.id, firstId.get(r.page) ?? Infinity));
+  const pages = [...firstId.keys()].sort((a, b) => firstId.get(a) - firstId.get(b));
+
   const events = rows.map((r) => {
     let meta = null;
     if (r.meta !== null && r.meta !== undefined) {
-      // meta is JSON text; fall back to the raw string if it was truncated.
+      // meta is JSON text; fall back to the raw string if an old row was truncated.
       try {
         meta = JSON.parse(r.meta);
       } catch {
@@ -353,6 +367,8 @@ export function getSessionDetail(db, id) {
     vw: session.vw,
     vh: session.vh,
     startedAt: session.startedAt,
+    total,
+    pages,
     events,
   };
 }
@@ -394,7 +410,7 @@ function handlerFor(extract) {
   };
 }
 
-export const pagesHandler = handlerFor((db) => getPages(db));
+export const pagesHandler = handlerFor((db, req) => getPages(db, queryParams(req)));
 export const heatmapHandler = handlerFor((db, req) => getHeatmap(db, queryParams(req)));
 export const hotspotsHandler = handlerFor((db, req) => getHotspots(db, queryParams(req)));
 export const sessionsHandler = handlerFor((db, req) => getSessions(db, queryParams(req)));

@@ -324,3 +324,40 @@ test('correction: ignored fields are skipped', () => {
   handle.onFieldBlur({ ts: ts + 1, field: f });
   assert.equal(signals.filter((s) => s.t === 'correction').length, 0);
 });
+
+// --- Audit regressions -----------------------------------------------------
+
+test('dead: a slow burst that becomes rage emits no dead click', () => {
+  const { handle, signals } = setup();
+  // The third click lands after the first click's 600 ms dead window has closed.
+  for (const ts of [0, 400, 800]) handle.onClick({ ts, x: 5, y: 5, target: plainTarget('.slow') });
+  handle.tick(2000);
+  assert.deepEqual(signals.map((s) => [s.t, s.n]), [['rage', 3]]);
+});
+
+test('dead: clicks held back by a burst that never qualifies are still reported', () => {
+  for (const end of ['tick', 'onHide']) {
+    const { handle, signals } = setup();
+    handle.onClick({ ts: 0, x: 5, y: 5, target: plainTarget('.two') });
+    handle.onClick({ ts: 400, x: 5, y: 5, target: plainTarget('.two') });
+    handle.tick(700);
+    assert.equal(signals.length, 0);
+    handle[end](end === 'tick' ? 1100 : 850);
+    assert.deepEqual(signals.map((s) => s.t), end === 'tick' ? ['dead', 'dead'] : ['dead']);
+    assert.equal(signals[0].ts, 600);
+  }
+});
+
+test('formaband: the selector of an ignored field is never sent as `last`', () => {
+  const { handle, signals } = setup();
+  const email = field({ sel: '#email' });
+  const secret = field({ sel: '#secret', ignored: true });
+  handle.onFieldFocus({ ts: 0, field: secret });
+  handle.onFieldFocus({ ts: 1, field: email });
+  for (const ts of [10, 20, 30]) handle.onFieldInput({ ts, field: email, kind: 'insert' });
+  handle.onFieldBlur({ ts: 40, field: email });
+  handle.onFieldFocus({ ts: 41, field: secret });
+  handle.onHide(1000);
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].m.last, '#email');
+});

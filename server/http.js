@@ -23,6 +23,23 @@ const COLLECT_CORS = Object.freeze({
   'Access-Control-Allow-Headers': 'content-type',
 });
 
+// Sent with every response.
+const BASE_HEADERS = Object.freeze({
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+});
+
+// Dashboard files only. The demo pages must stay frameable by the heatmap
+// preview, and /radar.js is loaded by other sites. The preview frame is why
+// frame-src is 'self'; frame-ancestors keeps the dashboard itself out of frames.
+const DASHBOARD_HEADERS = Object.freeze({
+  'Content-Security-Policy':
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
+    "connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; " +
+    "frame-ancestors 'none'",
+  'X-Frame-Options': 'DENY',
+});
+
 // Read API endpoints get their own, more generous per-IP budget than the
 // write path (/api/collect, whose limit comes from config.RATE_LIMIT_PER_MIN).
 const READ_RATE_LIMIT_PER_MIN = 300;
@@ -51,9 +68,10 @@ export function registerRoute(method, routePath, handler) {
 
 // Socket peers can appear as IPv4-mapped IPv6 (::ffff:127.0.0.1) or in any
 // IPv6 spelling, so the peer and the configured proxies are compared in one
-// canonical form.
+// canonical form. A link-local peer carries a zone (fe80::1%eth0) that names the
+// local interface and that the URL parser rejects, so it is cut off first.
 function canonicalIp(ip) {
-  let s = ip.trim().toLowerCase();
+  let s = ip.trim().toLowerCase().split('%')[0];
   if (net.isIPv6(s)) {
     s = new URL(`http://[${s}]`).hostname.slice(1, -1);
     const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(s);
@@ -164,7 +182,8 @@ function sendJson(res, status, obj, extraHeaders) {
 }
 
 // Read the request body, enforcing a hard byte cap. Rejects with
-// { tooLarge: true } and destroys the socket once the cap is exceeded.
+// { tooLarge: true } once the cap is exceeded and discards the rest. The socket
+// stays open so the 413 can be sent; `Connection: close` then ends the upload.
 function readBody(req, maxBytes) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -172,8 +191,8 @@ function readBody(req, maxBytes) {
     req.on('data', (chunk) => {
       size += chunk.length;
       if (size > maxBytes) {
+        chunks.length = 0;
         reject({ tooLarge: true });
-        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -258,7 +277,8 @@ function resolveStatic(pathname) {
 
   const file = safeJoin(baseDir, rel);
   if (!file) return null;
-  return { file, contentType: contentTypeFor(file), cacheControl: null };
+  const headers = baseDir === DASHBOARD_DIR ? DASHBOARD_HEADERS : null;
+  return { file, contentType: contentTypeFor(file), cacheControl: null, headers };
 }
 
 function serveStatic(req, res, pathname) {
@@ -276,7 +296,11 @@ function serveStatic(req, res, pathname) {
       sendJson(res, 404, { error: 'not found' });
       return;
     }
-    const headers = { 'Content-Type': resolved.contentType, 'Content-Length': data.length };
+    const headers = {
+      'Content-Type': resolved.contentType,
+      'Content-Length': data.length,
+      ...resolved.headers,
+    };
     if (resolved.cacheControl) headers['Cache-Control'] = resolved.cacheControl;
     res.writeHead(200, headers);
     res.end(req.method === 'HEAD' ? undefined : data);
@@ -290,7 +314,7 @@ async function collectHandler(req, res, ctx) {
     raw = await readBody(req, ctx.config.MAX_BODY_BYTES);
   } catch (err) {
     if (err && err.tooLarge) {
-      sendJson(res, 413, { error: 'payload too large' }, COLLECT_CORS);
+      sendJson(res, 413, { error: 'payload too large' }, { ...COLLECT_CORS, Connection: 'close' });
     } else {
       sendJson(res, 400, { error: 'read error' }, COLLECT_CORS);
     }
@@ -353,7 +377,9 @@ function handleApi(req, res, ctx, pathname) {
     return;
   }
 
-  Promise.resolve(handler(req, res, ctx)).catch(() => {
+  // The read handlers are synchronous: called inside the executor, a throw
+  // becomes a 500 instead of an uncaught exception that ends the process.
+  new Promise((resolve) => resolve(handler(req, res, ctx))).catch(() => {
     if (!res.headersSent) sendJson(res, 500, { error: 'internal error' }, cors);
   });
 }
@@ -376,6 +402,8 @@ export function createRequestHandler(db, config) {
   if (typeof pruneTimer.unref === 'function') pruneTimer.unref();
 
   return function requestHandler(req, res) {
+    for (const [name, value] of Object.entries(BASE_HEADERS)) res.setHeader(name, value);
+
     let pathname;
     try {
       pathname = new URL(req.url, 'http://localhost').pathname;

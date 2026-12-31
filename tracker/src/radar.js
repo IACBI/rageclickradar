@@ -44,13 +44,31 @@ try {
     }
 
     // --- Transport (endpoint comes from this script's own tag) --------------
-    const tp = createTransport(cfg, doc.currentScript?.getAttribute('data-endpoint') || '/api/collect', {
+    const meta = {
       sid,
-      page: location.pathname,
-      vw: innerWidth,
-      vh: innerHeight,
-      getDocSize: () => ({ dw: de.scrollWidth, dh: de.scrollHeight }),
-    });
+      getDocSize: () => ({
+        vw: innerWidth,
+        vh: innerHeight,
+        dw: de.scrollWidth,
+        dh: de.scrollHeight,
+      }),
+    };
+    const tp = createTransport(
+      cfg,
+      doc.currentScript?.getAttribute('data-endpoint') || '/api/collect',
+      meta,
+    );
+
+    // A client-side route change moves later signals to the new path. Runs after
+    // each click and field event, not on emission: a burst that ends in a
+    // navigation settles on the next route but belongs to the one it started on.
+    const syncPage = () => {
+      const p = location.pathname;
+      if (meta.page != p) {
+        tp.flush();
+        meta.page = p;
+      }
+    };
 
     // --- Emission cap: after MAX_EVENTS_PER_PAGEVIEW signals, go silent ----
     let emitted = 0;
@@ -138,6 +156,7 @@ try {
           dragged: (x - downX) ** 2 + (y - downY) ** 2 > DRAG_SQ,
         },
       });
+      syncPage();
     });
 
     // --- Reactions (cancel pending dead-click candidates) -------------------
@@ -201,7 +220,6 @@ try {
         ignored: el.closest(IGNORE),
       };
       const y = e.type;
-      const kind = (e.inputType || '').slice(0, 6);
       (y == 'input'
         ? det.onFieldInput
         : y == 'focusin'
@@ -209,8 +227,9 @@ try {
           : det.onFieldBlur)({
         ts: now(),
         field,
-        kind: kind == 'insert' || kind == 'delete' ? kind : 'other',
+        kind: (e.inputType || '').slice(0, 6), // detectors know 'insert' and 'delete'
       });
+      syncPage();
     };
     on('focusin', fieldEvent);
     on('focusout', fieldEvent);
