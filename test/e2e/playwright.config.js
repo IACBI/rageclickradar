@@ -29,7 +29,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  reporter: [['list'], ['line']],
+  reporter: 'list',
 
   use: {
     baseURL: BASE_URL,
