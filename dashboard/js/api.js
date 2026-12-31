@@ -17,7 +17,7 @@ export class ApiError extends Error {
  * @returns {Promise<any>}
  * @throws {ApiError} on network failure or non-2xx response.
  */
-export async function getJSON(path) {
+async function getJSON(path) {
   let res;
   try {
     res = await fetch(path, { headers: { accept: 'application/json' } });
@@ -47,9 +47,13 @@ function qs(params) {
   return s ? `?${s}` : '';
 }
 
-/** Per-page confusion summary, ranked by score descending. */
-export function getPages() {
-  return getJSON('/api/pages');
+/**
+ * Per-page confusion summary, ranked by score descending. With `page`, a list
+ * holding only that page.
+ * @param {{page?:string}} [params]
+ */
+export function getPages(params) {
+  return getJSON(`/api/pages${qs(params)}`);
 }
 
 /**

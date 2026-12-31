@@ -1,145 +1,69 @@
 // RageClickRadar dashboard — pages ranking and per-page detail views.
 
 import { getPages, getHotspots } from './api.js';
+import {
+  SIGNALS,
+  emptyGlyph,
+  fmtScore,
+  h,
+  heatmapHash,
+  maxScore,
+  noticeCard,
+  pageHash,
+  plural,
+  rowNavigates,
+  scoreMeter,
+  sessionsHash,
+  signalChips,
+  signalMark,
+  timeEl,
+} from './ui.js';
 
-// Signal display metadata. Colors live in CSS (--sig-*); `key` doubles as the
-// chip modifier class, e.g. .chip--rage.
-const SIGNALS = [
-  { key: 'rage', label: 'Rage', title: 'Rage clicks' },
-  { key: 'dead', label: 'Dead', title: 'Dead clicks' },
-  { key: 'formaband', label: 'Abandon', title: 'Form abandonment' },
-  { key: 'correction', label: 'Correction', title: 'Input corrections' },
-];
+const SNIPPET = '<script src="/radar.js" defer></script>';
 
-const SNIPPET = '<script src="/radar.js" defer><\/script>';
-
-// --- Small DOM helpers ----------------------------------------------------
-
-// h('div', { class: 'x', onclick: fn }, child, 'text', ...) -> HTMLElement.
-function h(tag, attrs, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (value === undefined || value === null || value === false) continue;
-    if (key.startsWith('on') && typeof value === 'function') {
-      node.addEventListener(key.slice(2), value);
-    } else {
-      node.setAttribute(key, value === true ? '' : String(value));
-    }
-  }
-  for (const child of children) {
-    if (child === undefined || child === null || child === false) continue;
-    node.append(child instanceof Node ? child : String(child));
-  }
-  return node;
-}
-
-const NEVER_STALE = () => false;
-
-function fmtScore(score) {
-  return Number.isInteger(score) ? String(score) : score.toFixed(1);
-}
-
-// Relative time for a ms-epoch timestamp: "just now", "5m ago", "3h ago", ...
-function relTime(ts) {
-  if (typeof ts !== 'number' || !Number.isFinite(ts)) return '—';
-  const diff = Date.now() - ts;
-  if (diff < 45 * 1000) return 'just now';
-  const min = Math.round(diff / 60000);
-  if (min < 60) return `${min}m ago`;
-  const hours = Math.round(min / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.round(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  return new Date(ts).toLocaleDateString();
-}
-
-function pageDetailHash(page) {
-  return `#/page?page=${encodeURIComponent(page)}`;
-}
-
-// One colored count chip per signal type that has activity.
-function signalChips(counts) {
-  const wrap = h('span', { class: 'chips' });
-  for (const sig of SIGNALS) {
-    const n = (counts && counts[sig.key]) || 0;
-    if (n === 0) continue;
-    wrap.appendChild(
-      h(
-        'span',
-        { class: `chip chip--${sig.key}`, title: `${sig.title}: ${n}` },
-        h('span', { class: 'chip-dot', 'aria-hidden': 'true' }),
-        `${sig.label} ${n}`,
-      ),
-    );
-  }
-  if (!wrap.childElementCount) {
-    wrap.appendChild(h('span', { class: 'chips-none' }, '—'));
-  }
-  return wrap;
-}
-
-function loadingEl(label) {
-  return h('p', { class: 'view-loading', role: 'status' }, label);
-}
-
-function errorCard(err) {
-  return h(
-    'div',
-    { class: 'notice-card notice-card--error' },
-    h('h2', {}, 'Could not load data'),
-    h('p', {}, err && err.message ? err.message : 'Unexpected error.'),
-  );
-}
-
-async function copyText(text, button) {
-  try {
-    await navigator.clipboard.writeText(text);
-    button.textContent = 'Copied';
-  } catch {
-    button.textContent = 'Copy failed';
-  }
-  button.classList.add('is-copied');
-  setTimeout(() => {
-    button.textContent = 'Copy';
-    button.classList.remove('is-copied');
-  }, 1600);
-}
+// --- Empty state ----------------------------------------------------------
 
 function copyBlock(code) {
   const btn = h('button', { class: 'copy-btn', type: 'button' }, 'Copy');
-  btn.addEventListener('click', () => copyText(code, btn));
+  let timer;
+  btn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      btn.textContent = 'Copied';
+    } catch {
+      btn.textContent = 'Copy failed';
+    }
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      btn.textContent = 'Copy';
+    }, 1600);
+  });
   return h('div', { class: 'copy-block' }, h('code', {}, code), btn);
 }
-
-// --- Empty state ----------------------------------------------------------
 
 function emptyState() {
   return h(
     'div',
     { class: 'empty-card' },
-    h('span', { class: 'empty-glyph', 'aria-hidden': 'true' }),
-    h('h2', {}, 'No frustration data yet'),
-    h(
-      'p',
-      {},
-      'The radar is listening, but nothing has come in. Two ways to light it up:',
-    ),
+    emptyGlyph(),
+    h('h2', {}, 'No signals yet'),
+    h('p', {}, 'The collector is running but has not received anything. Start with either of these.'),
     h(
       'div',
       { class: 'empty-options' },
       h(
         'section',
-        { class: 'empty-option' },
-        h('h3', {}, 'Try it with demo data'),
-        h('p', {}, 'Seed synthetic sessions against the bundled demo site.'),
-        copyBlock('npm run seed'),
+        {},
+        h('h3', {}, 'Install the tracker'),
+        h('p', {}, 'Add this line before the closing body tag of your site.'),
+        copyBlock(SNIPPET),
       ),
       h(
         'section',
-        { class: 'empty-option' },
-        h('h3', {}, 'Install the tracker'),
-        h('p', {}, 'Add one line before the closing body tag of your site.'),
-        copyBlock(SNIPPET),
+        {},
+        h('h3', {}, 'Try it with sample data'),
+        h('p', {}, 'Fill the dashboard with synthetic sessions from the demo site.'),
+        copyBlock('npm run seed'),
       ),
     ),
   );
@@ -147,225 +71,181 @@ function emptyState() {
 
 // --- Pages ranking view ---------------------------------------------------
 
-function pagesTable(pages) {
-  // reduce, not Math.max(...spread): a large pages array would overflow the
-  // call-stack argument limit and throw RangeError.
-  const maxScore = pages.reduce((m, p) => Math.max(m, p.score), 1);
+// The API lists at most this many pages (PAGES_LIMIT in server/queries.js).
+const PAGES_LISTED_MAX = 200;
 
-  const head = h(
-    'tr',
-    {},
-    h('th', { scope: 'col' }, 'Page'),
-    h('th', { scope: 'col', class: 'col-score' }, 'Frustration'),
-    h('th', { scope: 'col' }, 'Signals'),
-    h('th', { scope: 'col', class: 'col-num' }, 'Sessions'),
-    h('th', { scope: 'col', class: 'col-last' }, 'Last seen'),
+// All signals on the listed pages, split by type.
+function overview(pages) {
+  const where =
+    pages.length < PAGES_LISTED_MAX ? plural(pages.length, 'page') : `the ${pages.length} highest-scoring pages`;
+  const totals = SIGNALS.map((sig) => ({
+    ...sig,
+    n: pages.reduce((sum, p) => sum + (p.counts[sig.key] || 0), 0),
+  }));
+  const total = totals.reduce((sum, t) => sum + t.n, 0);
+  return h(
+    'section',
+    { class: 'overview', 'aria-label': 'Signals by type' },
+    h(
+      'p',
+      { class: 'overview-total' },
+      h('b', {}, total.toLocaleString('en')),
+      ` signal${total === 1 ? '' : 's'} on ${where}`,
+    ),
+    h(
+      'div',
+      { class: 'split-bar', 'aria-hidden': 'true' },
+      ...totals
+        .filter((t) => t.n > 0)
+        .map((t) => h('span', { class: `sig--${t.key}`, title: `${t.title}: ${t.n}`, style: { 'flex-grow': String(t.n) } })),
+    ),
+    h(
+      'ul',
+      { class: 'split-legend' },
+      ...totals.map((t) =>
+        h('li', {}, signalMark(t.key), h('span', {}, t.title), h('b', {}, t.n.toLocaleString('en'))),
+      ),
+    ),
   );
+}
 
+function pagesTable(pages) {
+  const max = maxScore(pages);
   const body = h('tbody', {});
   for (const p of pages) {
-    const pct = Math.max(4, Math.round((p.score / maxScore) * 100));
     const row = h(
       'tr',
-      { class: 'page-row', tabindex: '0' },
-      h('td', { class: 'cell-page' }, h('a', { href: pageDetailHash(p.page) }, p.page)),
-      h(
-        'td',
-        { class: 'col-score' },
-        h(
-          'span',
-          { class: 'score-meter', title: `Weighted confusion score: ${fmtScore(p.score)}` },
-          h('span', { class: 'score-meter-bar', style: `--w:${pct}%` }),
-          h('span', { class: 'score-meter-value' }, fmtScore(p.score)),
-        ),
-      ),
-      h('td', {}, signalChips(p.counts)),
-      h('td', { class: 'col-num' }, String(p.sessions)),
-      h('td', { class: 'col-last' }, relTime(p.lastSeen)),
+      {},
+      h('td', { class: 'cell-page' }, h('a', { href: pageHash(p.page) }, p.page)),
+      h('td', { class: 'cell-score' }, scoreMeter(p.score, max)),
+      h('td', { class: 'cell-signals' }, signalChips(p.counts)),
+      h('td', { class: 'num', 'data-label': 'Sessions' }, p.sessions.toLocaleString('en')),
+      h('td', { class: 'cell-when', 'data-label': 'Last seen' }, timeEl(p.lastSeen)),
     );
-    const go = () => {
-      location.hash = pageDetailHash(p.page);
-    };
-    row.addEventListener('click', (ev) => {
-      if (ev.target.closest('a')) return; // the anchor already navigates
-      go();
-    });
-    row.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' && ev.target === row) go();
-    });
-    body.appendChild(row);
+    rowNavigates(row, pageHash(p.page));
+    body.append(row);
   }
 
   return h(
     'div',
     { class: 'table-wrap' },
-    h('table', { class: 'pages-table' }, h('thead', {}, head), body),
+    h(
+      'table',
+      { class: 'data-table pages-table' },
+      h(
+        'thead',
+        {},
+        h(
+          'tr',
+          {},
+          h('th', { scope: 'col' }, 'Page'),
+          h('th', { scope: 'col' }, 'Score'),
+          h('th', { scope: 'col' }, 'Signals'),
+          h('th', { scope: 'col', class: 'num' }, 'Sessions'),
+          h('th', { scope: 'col' }, 'Last seen'),
+        ),
+      ),
+      body,
+    ),
   );
 }
 
-/**
- * Pages ranking view (route #/pages).
- * @param {HTMLElement} el mount point
- * @param {() => boolean} [stale] returns true if navigation superseded us
- */
-export async function renderPagesList(el, stale = NEVER_STALE) {
-  el.replaceChildren(loadingEl('Loading pages…'));
-  let pages;
-  try {
-    pages = await getPages();
-  } catch (err) {
-    if (!stale()) el.replaceChildren(errorCard(err));
-    return;
-  }
-  if (stale()) return;
-
+/** Pages ranking view (route #/pages). */
+export async function renderPagesList(ctx) {
+  const pages = await getPages();
   const header = h(
     'div',
     { class: 'view-header' },
     h('h1', {}, 'Pages by frustration'),
-    h('p', { class: 'view-sub' }, 'Ranked by weighted confusion score across all sessions.'),
+    h('p', { class: 'view-sub' }, 'The highest score is where people struggle most.'),
   );
-
   if (!Array.isArray(pages) || pages.length === 0) {
-    el.replaceChildren(header, emptyState());
+    ctx.paint(header, emptyState());
     return;
   }
-  el.replaceChildren(header, pagesTable(pages));
+  ctx.paint(header, overview(pages), pagesTable(pages));
 }
 
 // --- Page detail view -----------------------------------------------------
 
-function summaryChip(label, value, extraClass) {
+function stat(label, value, sigKey) {
   return h(
     'div',
-    { class: `stat${extraClass ? ` ${extraClass}` : ''}` },
-    h('span', { class: 'stat-value' }, value),
-    h('span', { class: 'stat-label' }, label),
+    { class: `stat${value === '0' ? ' is-zero' : ''}` },
+    h('dt', {}, sigKey && signalMark(sigKey), label),
+    h('dd', {}, value),
   );
 }
 
 function hotspotsList(hotspots) {
   if (!hotspots.length) {
-    return h(
-      'p',
-      { class: 'hotspots-empty' },
-      'No element-level hotspots recorded for this page yet.',
-    );
+    return h('p', { class: 'empty-note' }, 'No element on this page has a signal yet.');
   }
-  // reduce, not Math.max(...spread): guards against RangeError on huge arrays.
-  const maxScore = hotspots.reduce((m, hs) => Math.max(m, hs.score), 1);
-  const list = h('ol', { class: 'hotspots' });
-  for (const [i, hs] of hotspots.entries()) {
-    const pct = Math.max(4, Math.round((hs.score / maxScore) * 100));
-    list.appendChild(
+  const max = maxScore(hotspots);
+  return h(
+    'ol',
+    { class: 'hotspots' },
+    ...hotspots.map((hs, i) =>
       h(
         'li',
         { class: 'hotspot' },
-        h('span', { class: 'hotspot-rank', 'aria-hidden': 'true' }, String(i + 1)),
+        h('span', { class: 'rank', 'aria-hidden': 'true' }, String(i + 1)),
+        h('code', { class: 'hotspot-selector' }, hs.selector),
+        signalChips(hs.counts),
+        scoreMeter(hs.score, max),
         h(
-          'div',
-          { class: 'hotspot-main' },
-          h('code', { class: 'hotspot-selector' }, hs.selector),
-          signalChips(hs.counts),
-        ),
-        h(
-          'div',
-          { class: 'hotspot-numbers' },
-          h(
-            'span',
-            { class: 'score-meter', title: `Weighted confusion score: ${fmtScore(hs.score)}` },
-            h('span', { class: 'score-meter-bar', style: `--w:${pct}%` }),
-            h('span', { class: 'score-meter-value' }, fmtScore(hs.score)),
-          ),
-          h(
-            'span',
-            { class: 'hotspot-mag', title: 'Total signal magnitude (e.g. clicks in bursts)' },
-            `${hs.totalMagnitude} signals`,
-          ),
+          'span',
+          { class: 'hotspot-mag', title: 'Clicks, touched fields and deletions behind these signals' },
+          plural(hs.totalMagnitude, 'action'),
         ),
       ),
-    );
-  }
-  return list;
+    ),
+  );
 }
 
-/**
- * Per-page detail view (route #/page?page=X).
- * @param {HTMLElement} el mount point
- * @param {{page?: string}} params decoded route params
- * @param {() => boolean} [stale] returns true if navigation superseded us
- */
-export async function renderPageDetail(el, params, stale = NEVER_STALE) {
-  const page = params && params.page;
+/** Per-page detail view (route #/page?page=X). */
+export async function renderPageDetail(ctx, params) {
+  const { page } = params;
   if (!page) {
-    el.replaceChildren(
+    ctx.paint(noticeCard('No page selected', null, h('a', { href: '#/pages' }, 'Go to pages')));
+    return;
+  }
+
+  const [pages, res] = await Promise.all([getPages({ page }), getHotspots(page)]);
+  const summary = (Array.isArray(pages) && pages[0]) || null;
+  const counts = (summary && summary.counts) || (res && res.totals) || {};
+
+  ctx.paint(
+    h(
+      'div',
+      { class: 'view-header view-header--split' },
       h(
         'div',
-        { class: 'notice-card' },
-        h('h2', {}, 'No page selected'),
-        h('p', {}, h('a', { href: '#/pages' }, 'Back to all pages')),
+        {},
+        h('a', { class: 'back-link', href: '#/pages' }, 'All pages'),
+        h('h1', { class: 'mono-title' }, page),
+        summary && h('p', { class: 'view-sub' }, 'Last activity ', timeEl(summary.lastSeen)),
       ),
-    );
-    return;
-  }
-
-  el.replaceChildren(loadingEl('Loading page detail…'));
-  let pages;
-  let hotspotsRes;
-  try {
-    [pages, hotspotsRes] = await Promise.all([getPages(), getHotspots(page)]);
-  } catch (err) {
-    if (!stale()) el.replaceChildren(errorCard(err));
-    return;
-  }
-  if (stale()) return;
-
-  const summary = (Array.isArray(pages) ? pages : []).find((p) => p.page === page) || {
-    page,
-    score: 0,
-    counts: { rage: 0, dead: 0, formaband: 0, correction: 0 },
-    sessions: 0,
-    lastSeen: null,
-  };
-
-  const enc = encodeURIComponent(page);
-  const stats = h(
-    'div',
-    { class: 'stats' },
-    summaryChip('score', fmtScore(summary.score), 'stat--score'),
-    ...SIGNALS.map((sig) =>
-      summaryChip(sig.title.toLowerCase(), String(summary.counts[sig.key] || 0), `stat--${sig.key}`),
+      h(
+        'div',
+        { class: 'view-actions' },
+        h('a', { class: 'btn', href: sessionsHash(page) }, 'View sessions'),
+        h('a', { class: 'btn btn--primary', href: heatmapHash(page) }, 'Open heatmap'),
+      ),
     ),
-    summaryChip('sessions', String(summary.sessions)),
-  );
-
-  el.replaceChildren(
     h(
-      'div',
-      { class: 'view-header' },
-      h('a', { class: 'back-link', href: '#/pages' }, '← All pages'),
-      h('h1', { class: 'page-title' }, h('code', {}, page)),
-      summary.lastSeen != null
-        ? h('p', { class: 'view-sub' }, `Last activity ${relTime(summary.lastSeen)}`)
-        : null,
-    ),
-    stats,
-    h(
-      'div',
-      { class: 'detail-actions' },
-      h('a', { class: 'btn btn--primary', href: `#/heatmap?page=${enc}` }, 'Open heatmap'),
-      h('a', { class: 'btn', href: `#/sessions?page=${enc}` }, 'View sessions'),
+      'dl',
+      { class: 'stats' },
+      summary && stat('Score', fmtScore(summary.score)),
+      ...SIGNALS.map((sig) => stat(sig.title, (counts[sig.key] || 0).toLocaleString('en'), sig.key)),
+      summary && stat('Sessions', summary.sessions.toLocaleString('en')),
     ),
     h(
       'section',
       { class: 'hotspots-section' },
       h('h2', {}, 'Confusion hotspots'),
-      h(
-        'p',
-        { class: 'view-sub' },
-        'Elements ranked by weighted frustration signals on this page.',
-      ),
-      hotspotsList(hotspotsRes && Array.isArray(hotspotsRes.hotspots) ? hotspotsRes.hotspots : []),
+      h('p', { class: 'view-sub' }, 'The elements behind the score, worst first.'),
+      hotspotsList(res && Array.isArray(res.hotspots) ? res.hotspots : []),
     ),
   );
 }

@@ -5,21 +5,31 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>RageClickRadar</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <!-- Blocking on purpose: the theme must be set before the first paint. -->
+  <script src="js/theme.js"></script>
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
   <header class="app-header">
-    <a class="brand" href="#/pages">
-      <span class="brand-mark" aria-hidden="true"></span>
-      <span class="brand-text">
-        <span class="brand-name">RageClickRadar</span>
-        <span class="brand-tagline">See where your users struggle</span>
-      </span>
-    </a>
-    <nav class="app-nav" aria-label="Primary">
-      <a href="#/pages" data-nav="pages">Pages</a>
-      <a href="#/sessions" data-nav="sessions">Sessions</a>
-    </nav>
+    <div class="app-header-inner">
+      <a class="brand" href="#/pages">
+        <span class="radar" aria-hidden="true">
+          <span class="radar-sweep"></span>
+          <span class="radar-blip radar-blip--a"></span>
+          <span class="radar-blip radar-blip--b"></span>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">RageClickRadar</span>
+          <span class="brand-tagline">See where your users struggle</span>
+        </span>
+      </a>
+      <nav class="app-nav" aria-label="Primary">
+        <a href="#/pages" data-nav="pages">Pages</a>
+        <a href="#/sessions" data-nav="sessions">Sessions</a>
+      </nav>
+      <div class="appearance" id="appearance"></div>
+    </div>
   </header>
   <main id="view" class="view" tabindex="-1"></main>
   <script type="module" src="js/app.js"></script>

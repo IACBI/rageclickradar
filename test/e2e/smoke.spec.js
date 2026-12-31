@@ -214,4 +214,91 @@ test.describe.serial('RageClickRadar detection pipeline', () => {
     expect(domOrder).toContain(SIGNUP);
     expect(domOrder).toEqual(apiOrder);
   });
+
+  // 8) Switching the signal filter repaints the heat without reloading the
+  //    previewed page, so the view does not flash.
+  test('changing the heatmap filter keeps the preview iframe', async ({ page }) => {
+    await page.goto(`/#/heatmap?page=${encodeURIComponent(INDEX)}`, { waitUntil: 'load' });
+    await expect(page.locator('.hm-stage canvas')).toBeVisible();
+    await page.locator('.hm-stage iframe').evaluate((el) => (el.dataset.seen = 'yes'));
+
+    await page.getByRole('radio', { name: 'Dead clicks' }).check({ force: true });
+    await expect(page.locator('.hm-count')).toHaveText('1 plotted signal');
+    await expect(page.locator('.hm-stage iframe')).toHaveAttribute('data-seen', 'yes');
+  });
+
+  // 9) The session timeline shows the recorded signals and explains each one.
+  test('session timeline describes a signal on focus', async ({ page, request }) => {
+    const sessions = await getJson(request, `/api/sessions?page=${encodeURIComponent(SIGNUP)}`);
+    await page.goto(`/#/session?id=${sessions[0].id}`, { waitUntil: 'load' });
+    const marker = page.locator('.tl-marker').first();
+    await marker.focus();
+    await expect(page.locator('.tl-tooltip')).toBeVisible();
+    await expect(marker).toHaveAttribute('aria-label', /after|at /);
+
+    // The plot is redrawn at the new width; the keyboard position must survive.
+    await page.setViewportSize({ width: 700, height: 720 });
+    await expect.poll(() => marker.evaluate((el) => el === document.activeElement)).toBe(true);
+  });
+
+  // 10) Single-page apps change the path without loading a page.
+  test('signals after a client-side route change belong to the new route', async ({ page, request }) => {
+    const route = '/demo/spa-route';
+    await page.goto(INDEX, { waitUntil: 'load' });
+    await page.evaluate((to) => history.pushState(null, '', to), route);
+    await page.locator('#hero-banner').click();
+    await page.waitForTimeout(700); // > DEAD_WAIT_MS
+    await page.goto('about:blank');
+    await expectHotspotCount(request, route, '#hero-banner', 'dead');
+  });
+});
+
+test.describe('dashboard shell', () => {
+  // Every view must render under the strict CSP with a clean console.
+  test('views raise no page errors or CSP violations', async ({ page }) => {
+    const problems = [];
+    page.on('pageerror', (err) => problems.push(err.message));
+    page.on('console', (msg) => {
+      if (/Content Security Policy/i.test(msg.text())) problems.push(msg.text());
+    });
+    const redacted = encodeURIComponent('/users/:id');
+    for (const hash of ['#/pages', '#/sessions', `#/page?page=${redacted}`, `#/heatmap?page=${redacted}`, '#/nope']) {
+      await page.goto(`/${hash}`, { waitUntil: 'load' });
+      await expect(page.locator('#view')).not.toHaveAttribute('aria-busy', 'true');
+      await expect(page.locator('#view')).not.toBeEmpty();
+    }
+    expect(problems).toEqual([]);
+  });
+
+  test('the chosen theme applies at once and survives a reload', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'load' });
+    const html = page.locator('html');
+    await expect(html).toHaveAttribute('data-theme', 'daylight');
+
+    await page.getByRole('button', { name: 'Theme' }).click();
+    await page.getByRole('radio', { name: 'Midnight' }).check({ force: true });
+    await expect(html).toHaveAttribute('data-theme', 'midnight');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#appearance-panel')).toBeHidden();
+
+    await page.reload({ waitUntil: 'load' });
+    await expect(html).toHaveAttribute('data-theme', 'midnight');
+  });
+
+  test('without a choice, the theme follows the system', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('/', { waitUntil: 'load' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'graphite');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'daylight');
+  });
+
+  test('reduced motion stops every running animation', async ({ page }) => {
+    await page.goto('/', { waitUntil: 'load' });
+    const running = () => page.evaluate(() => document.getAnimations().length);
+    expect(await running()).toBeGreaterThan(0);
+    await page.getByRole('button', { name: 'Theme' }).click();
+    await page.getByRole('checkbox', { name: 'Reduce motion' }).check();
+    await expect.poll(running).toBe(0);
+  });
 });

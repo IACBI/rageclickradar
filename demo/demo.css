@@ -155,10 +155,6 @@ a:hover {
   text-decoration: none;
 }
 
-.nav-toggle {
-  display: none;
-}
-
 /* ---------- Buttons ---------- */
 .btn {
   display: inline-flex;
@@ -721,8 +717,8 @@ a:hover {
 
 .field__hint {
   margin: 6px 0 0;
-  font-size: 0.8rem;
-  color: var(--nimbus-faint);
+  font-size: 0.84rem;
+  color: var(--nimbus-muted);
 }
 
 .auth__submit {
