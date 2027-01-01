@@ -28,7 +28,7 @@ export function createDetectors(config, emit) {
   let dead = [];
   // Forms, keyed by form selector ('(no form)' groups orphan fields). Each:
   // counts (per-field input counts; its key set = the fields touched), t0
-  // (first input ts), lastSel (last focused field selector), out (focus-left
+  // (first input ts), lastSel (last focused or edited field), out (focus-left
   // ts or null), engaged / emitted / isSearch / formFieldCount.
   const forms = new Map();
   let curForm; // form selector currently holding focus
@@ -164,10 +164,11 @@ export function createDetectors(config, emit) {
           (f = {
             counts: new Map(),
             t0: ts,
-            lastSel: field.sel,
             out: inside ? null : ts,
           }),
         );
+      // Input can arrive without focus (e.g. a script filling the field).
+      f.lastSel = field.sel;
       f.isSearch = field.isSearch;
       f.formFieldCount = field.formFieldCount;
       const c = (f.counts.get(field.sel) || 0) + 1;

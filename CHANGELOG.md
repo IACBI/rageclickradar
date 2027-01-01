@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The last field of an abandoned form was wrong if a field received input without a focus
+  event, for example when a script filled it (#10).
+
 ## [0.3.0] - 2026-12-31
 
 A redesigned dashboard, and fixes from an audit of the whole project. The database is
