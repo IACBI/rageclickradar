@@ -2,8 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+Since 0.3.1, each release raises the last number by one, and 9 carries over to the number
+on its left (0.3.9 is followed by 0.4.0). The version number does not show the size of a
+change, so read the notes before upgrading; breaking changes are called out there.
 
 ## [Unreleased]
 
