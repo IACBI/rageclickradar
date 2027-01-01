@@ -212,6 +212,20 @@ test('form: engage then hide emits with correct n / m.last / m.dwell', () => {
   assert.equal(fa[0].m.dwell, 990); // 1000 - firstInputTs(10)
 });
 
+test('form: input without a focus event updates m.last, except on ignored fields', () => {
+  const { handle, signals } = setup();
+  const a = field({ sel: '#name' });
+  handle.onFieldFocus({ ts: 0, field: a });
+  for (const ts of [10, 20, 30]) handle.onFieldInput({ ts, field: a, kind: 'insert' });
+  handle.onFieldInput({ ts: 40, field: field({ sel: '#email' }), kind: 'insert' });
+  handle.onFieldInput({ ts: 50, field: field({ sel: '#secret', ignored: true }), kind: 'insert' });
+  handle.onHide(1000);
+  const fa = signals.filter((s) => s.t === 'formaband');
+  assert.equal(fa.length, 1);
+  assert.equal(fa[0].n, 2);
+  assert.equal(fa[0].m.last, '#email');
+});
+
 test('form: two inputs only does not engage', () => {
   const { handle, signals } = setup();
   handle.onFieldFocus({ ts: 0, field: field() });
